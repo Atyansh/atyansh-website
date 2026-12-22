@@ -43,6 +43,8 @@ function goodreadsDaysLeft(data) {
 // they leave <step-id> here (holding the end of their log) so this script can
 // DM about it, and the deploy step refuses to deploy.
 const BUILD_FAILURES_DIR = path.join(process.cwd(), '.ci-failures');
+// Written by FileCache (src/utils/cache.ts) as it decides what each page shows
+const OUTCOMES_FILE = path.join(process.cwd(), '.fetch-outcomes.jsonl');
 const MAX_CACHE_AGE_HOURS = 1; // Only trust cache files created in the last hour (this build)
 
 // Discord rejects (HTTP 400) a message over any of these
@@ -238,9 +240,44 @@ function selectAPIs(apis, { env = process.env, envKnown = true, modules = loadSi
 }
 
 /**
+ * What this build served per cache file, from FileCache's own record. Only the
+ * newest run counts. If a source was served more than once, a degraded outcome
+ * wins: some page shows it.
+ */
+function readOutcomes(file = OUTCOMES_FILE) {
+  let lines;
+  try {
+    lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  } catch {
+    return new Map();
+  }
+  const outcomes = lines.flatMap((line) => {
+    try { return [JSON.parse(line)]; } catch { return []; }
+  });
+  const last = outcomes[outcomes.length - 1];
+  const byFile = new Map();
+  if (!last || Date.now() - last.at > MAX_CACHE_AGE_HOURS * 60 * 60 * 1000) return byFile;
+  for (const outcome of outcomes.filter(o => o.run === last.run)) {
+    const earlier = byFile.get(outcome.cacheFile);
+    if (!earlier || earlier.served === 'fresh') byFile.set(outcome.cacheFile, outcome);
+  }
+  return byFile;
+}
+
+/** "<why>. The page shows <what>." */
+function describeOutcome({ served, reason, dataFrom }) {
+  const shows = {
+    'last-good': `the last good data${dataFrom ? `, from ${new Date(dataFrom).toISOString().slice(0, 10)}` : ''}`,
+    partial: 'an incomplete result (no earlier data to use)',
+    nothing: 'no data (nothing earlier to use)',
+  }[served];
+  return `${String(reason).replace(/\.$/, '')}. The page shows ${shows}.`;
+}
+
+/**
  * Check health of all APIs
  */
-async function checkAPIHealth(cacheDir = CACHE_DIR, apis = APIs) {
+async function checkAPIHealth(cacheDir = CACHE_DIR, apis = APIs, outcomes = new Map()) {
   const results = {
     healthy: [],
     failed: [],
@@ -254,6 +291,27 @@ async function checkAPIHealth(cacheDir = CACHE_DIR, apis = APIs) {
     const cacheFilePath = path.join(cacheDir, api.cacheFile);
 
     try {
+      // The page's own record of a failed or rejected fetch settles it. Without
+      // one (or when it says fresh) the cache file is checked below.
+      const outcome = outcomes.get(api.cacheFile);
+      if (outcome && outcome.served !== 'fresh') {
+        if (api.onlyWhenFresh) {
+          results.skipped.push({ name: api.name, reason: 'No fresh data (reported by its main entry)' });
+          console.log(`⏭️  ${api.name}: skipped (no fresh data)`);
+          continue;
+        }
+        const reason = describeOutcome(outcome);
+        results.failed.push({
+          name: api.name,
+          reason,
+          renewal: api.renewal,
+          requiresApiKey: api.requiresApiKey,
+          selfHealing: api.selfHealing || false,
+        });
+        console.log(`❌ ${api.name}: ${reason}`);
+        continue;
+      }
+
       // Check if cache file exists
       if (!fs.existsSync(cacheFilePath)) {
         if (api.onlyWhenFresh) {
@@ -636,7 +694,7 @@ async function main() {
 
   const { active, skipped } = selectAPIs(APIs, { env, envKnown });
   for (const { name } of skipped) console.log(`⏭️  ${name}: skipped (integration disabled)`);
-  const results = await checkAPIHealth(CACHE_DIR, active);
+  const results = await checkAPIHealth(CACHE_DIR, active, readOutcomes());
   results.skipped.push(...skipped);
   results.buildFailures = readBuildFailures();
   const report = generateReport(results);
@@ -687,6 +745,7 @@ module.exports = {
   selectAPIs,
   monitorName,
   checkAPIHealth,
+  readOutcomes,
   buildDiscordPayload,
   buildPlainTextMessage,
   readBuildFailures,

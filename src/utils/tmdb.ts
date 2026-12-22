@@ -106,7 +106,7 @@ export async function getTmdbTVData(): Promise<TmdbTVData | null> {
 
   if (!TMDB_ACCESS_TOKEN || !TMDB_ACCOUNT_OBJECT_ID || !TMDB_TV_LIST_ID) {
     log.info('TMDB credentials not configured, skipping...');
-    return cache.fallback('TMDB');
+    return cache.fallback('TMDB', 'TMDB credentials are not set');
   }
 
   log.info('Fetching TV shows from TMDB...');
@@ -120,7 +120,7 @@ export async function getTmdbTVData(): Promise<TmdbTVData | null> {
 
     if (!listItems.length) {
       log.error('No shows found in TMDB list');
-      return cache.fallback('TMDB');
+      return cache.fallback('TMDB', 'No shows found in the TMDB list');
     }
 
     const ratingsMap = new Map<number, number>();
@@ -163,14 +163,11 @@ export async function getTmdbTVData(): Promise<TmdbTVData | null> {
       timestamp: Date.now(),
     };
 
-    // Save to cache, unless it came back sharply shrunken
-    await cache.setIfPlausible('TMDB', data, d => d.shows.length);
-
     log.info(`Fetched ${shows.length} shows from TMDB (${ratedList.length} rated)`);
 
-    return data;
+    return cache.commit('TMDB', data, d => d.shows.length);
   } catch (error) {
     log.error('Error fetching TMDB TV data:', error);
-    return cache.fallback('TMDB');
+    return cache.fallback('TMDB', (error as Error).message);
   }
 }

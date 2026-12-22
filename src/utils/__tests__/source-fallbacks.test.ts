@@ -11,12 +11,14 @@ vi.mock('../../site.config', async (importOriginal) => {
 
 const mockReadFile = vi.fn();
 const mockWriteFile = vi.fn();
+const mockAppendFile = vi.fn();
 
 vi.mock('fs', () => ({
   promises: {
     readFile: (...args: any[]) => mockReadFile(...args),
     writeFile: (...args: any[]) => mockWriteFile(...args),
     mkdir: vi.fn(),
+    appendFile: (...args: any[]) => mockAppendFile(...args),
   },
 }));
 
@@ -236,12 +238,12 @@ describe('Letterboxd incremental update', () => {
   const env = { LETTERBOXD_USERNAME: 'someone' };
 
   /** A browser whose page 1 lists `films` and whose later pages are Cloudflare-blocked */
-  function blockedAfterPageOne(films: object[]) {
+  function blockedAfterPageOne(films: object[], pageOneBlocked = false) {
     let goto = '';
     const page = {
       goto: vi.fn(async (url: string) => {
         goto = url;
-        if (url.includes('/page/')) throw new Error('Navigation timeout of 30000 ms exceeded');
+        if (pageOneBlocked || url.includes('/page/')) throw new Error('Navigation timeout of 30000 ms exceeded');
       }),
       waitForFunction: vi.fn(async () => {}),
       waitForSelector: vi.fn(async () => {}),
@@ -309,6 +311,34 @@ describe('Letterboxd incremental update', () => {
 
     expect(data!.lastFullScrape).toBe(lastFullScrape);
     expect(mockWriteFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('adds RSS entries to the last full list when page 1 is blocked too', async () => {
+    previousBuild({ 'letterboxd-data.json': {
+      timestamp: 5, lastFullScrape: 3,
+      movies: [{ title: 'Old Classic', year: 1975, posterImage: 'p', link: 'https://letterboxd.com/film/old-classic/', rating: 5 }],
+    } });
+    blockedAfterPageOne([], true);
+    vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+      url.endsWith('/rss/') ? new Response(rss) : new Response(null, { status: 200 })
+    ));
+    const { getLetterboxdData } = await load<typeof import('../letterboxd')>('../letterboxd', env);
+
+    const data = await getLetterboxdData();
+
+    expect(data!.movies.map(m => m.title).sort()).toEqual(['New Film', 'Old Classic']);
+    expect(data!.lastFullScrape).toBe(3);
+    expect(mockWriteFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('serves the last good list, uncached, when page 1 and RSS both fail', async () => {
+    previousBuild({ 'letterboxd-data.json': { timestamp: 5, movies: [{ title: 'Kept', posterImage: '', link: 'https://letterboxd.com/film/kept/' }] } });
+    blockedAfterPageOne([], true);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 403 })));
+    const { getLetterboxdData } = await load<typeof import('../letterboxd')>('../letterboxd', env);
+
+    expect((await getLetterboxdData())!.movies.map(m => m.title)).toEqual(['Kept']);
+    expect(mockWriteFile).not.toHaveBeenCalled();
   });
 
   it('serves the last good list when the username is missing', async () => {

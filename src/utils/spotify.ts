@@ -445,7 +445,7 @@ export async function getSpotifyData(): Promise<SpotifyData | null> {
   const accessToken = await getAccessToken();
   if (!accessToken) {
     log.error('Failed to get Spotify access token');
-    return cache.fallback('Spotify');
+    return cache.fallback('Spotify', 'Could not get an access token');
   }
 
   log.info('Fetching Spotify data...');
@@ -508,15 +508,12 @@ export async function getSpotifyData(): Promise<SpotifyData | null> {
       timestamp: Date.now(),
     };
 
-    // Save to cache, unless it came back empty or sharply shrunken
-    await cache.setIfPlausible('Spotify', data, countSpotifyItems);
-
     log.info(`Fetched Spotify data: ${data.topTracks.long.length} tracks, ${data.topArtists.long.length} artists, ${data.savedAlbums.length} albums, ${data.playlists.length} playlists, ${data.featuredPlaylists.length} featured playlists, ${data.recentlyPlayed.length} recently played`);
 
-    return data;
+    return cache.commit('Spotify', data, countSpotifyItems);
   } catch (error) {
     log.error('Error fetching Spotify data:', error);
-    return cache.fallback('Spotify');
+    return cache.fallback('Spotify', (error as Error).message);
   }
 }
 

@@ -129,13 +129,13 @@ export async function getSteamStats(): Promise<SteamStats | null> {
 
     if (!playerSummary) {
       log.error('Failed to get Steam player summary');
-      return (await cache.fallback('Steam'))?.stats ?? null;
+      return (await cache.fallback('Steam', 'Could not load the player summary'))?.stats ?? null;
     }
 
     // getOwnedGames returns [] on failure; don't cache that over the real list
     if (ownedGames.length === 0) {
       log.error('No Steam games returned');
-      return (await cache.fallback('Steam'))?.stats ?? null;
+      return (await cache.fallback('Steam', 'No games returned'))?.stats ?? null;
     }
 
     // Calculate total hours played across all games
@@ -155,20 +155,17 @@ export async function getSteamStats(): Promise<SteamStats | null> {
       gamesPlayedCount: playedGames.length,
     };
 
-    // Save to cache, unless the library sharply shrank
     const data: SteamData = {
       games: ownedGames,
       stats,
       timestamp: Date.now(),
     };
-    await cache.setIfPlausible('Steam', data, d => d.games.length);
-
     log.info(`Fetched Steam data: ${stats.totalGames} games, ${stats.totalHoursPlayed} hours played`);
 
-    return stats;
+    return (await cache.commit('Steam', data, d => d.games.length))?.stats ?? null;
   } catch (error) {
     log.error('Error fetching Steam stats:', error);
-    return (await cache.fallback('Steam'))?.stats ?? null;
+    return (await cache.fallback('Steam', (error as Error).message))?.stats ?? null;
   }
 }
 

@@ -11,6 +11,7 @@ const {
   selectAPIs,
   monitorName,
   checkAPIHealth,
+  readOutcomes,
   buildDiscordPayload,
   buildPlainTextMessage,
   readBuildFailures,
@@ -129,6 +130,40 @@ describe('checkAPIHealth', () => {
     write('igdb-covers.json', { 'steam:x': { url: 'u', timestamp: Date.now() - 3 * DAY } });
     const results = await checkAPIHealth(dir, [api('IGDB (Game Covers)')]);
     expect(results.healthy).toHaveLength(1);
+  });
+});
+
+describe('recorded outcomes', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'outcomes-'));
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+    vi.restoreAllMocks();
+  });
+
+  const record = (...lines: object[]) => {
+    const file = path.join(dir, 'outcomes.jsonl');
+    writeFileSync(file, lines.map(l => JSON.stringify({ run: 'b', at: Date.now(), cacheFile: 'goodreads-data.json', ...l })).join('\n'));
+    return readOutcomes(file);
+  };
+
+  it('reports why the fetch was rejected and what the page shows, even beside a fresh cache file', async () => {
+    writeFileSync(path.join(dir, 'goodreads-data.json'), JSON.stringify({ timestamp: Date.now(), books: [{}] }));
+    const outcomes = record({ served: 'last-good', reason: 'fresh result is empty', dataFrom: Date.UTC(2026, 11, 14) });
+    const results = await checkAPIHealth(dir, [api('Goodreads')], outcomes);
+    expect(results.failed[0].reason).toBe('fresh result is empty. The page shows the last good data, from 2026-12-14.');
+  });
+
+  it('ignores an earlier run, and keeps a failure that a later page got past', () => {
+    expect(record({ run: 'a', served: 'nothing', reason: 'old' }, { served: 'fresh' }).get('goodreads-data.json').served).toBe('fresh');
+    expect(record({ served: 'nothing', reason: 'x' }, { served: 'fresh' }).get('goodreads-data.json').served).toBe('nothing');
+  });
+
+  it('is empty when nothing was recorded', () => {
+    expect(readOutcomes(path.join(dir, 'missing')).size).toBe(0);
   });
 });
 

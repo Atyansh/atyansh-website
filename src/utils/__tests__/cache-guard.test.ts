@@ -2,12 +2,14 @@ import { vi, describe, it, expect, beforeEach } from 'vitest';
 
 const mockReadFile = vi.fn();
 const mockWriteFile = vi.fn();
+const mockAppendFile = vi.fn();
 
 vi.mock('fs', () => ({
   promises: {
     readFile: (...args: any[]) => mockReadFile(...args),
     writeFile: (...args: any[]) => mockWriteFile(...args),
     mkdir: vi.fn(),
+    appendFile: (...args: any[]) => mockAppendFile(...args),
   },
 }));
 
@@ -51,27 +53,51 @@ describe('shouldPersist', () => {
   });
 });
 
-describe('FileCache.setIfPlausible', () => {
+describe('FileCache.commit', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it('compares against the previous build copy and skips the write when the list collapsed', async () => {
-    mockReadFile.mockImplementation(async (path: string) => {
-      if (path === '.cache-fallback/things.json') return JSON.stringify(list(100));
-      throw new Error('ENOENT');
-    });
+  const outcomes = () => mockAppendFile.mock.calls.map(([, line]) => JSON.parse(line));
+  const previousBuild = (n: number) => mockReadFile.mockImplementation(async (path: string) => {
+    if (path === '.cache-fallback/things.json') return JSON.stringify(list(n));
+    throw new Error('ENOENT');
+  });
+
+  it.each([['collapsed', 10], ['is empty', 0]])('serves, and reports, the last good copy when the list %s', async (_, n) => {
+    previousBuild(100);
     const cache = new FileCache<ListData>('things', { ttl: 1000 });
 
-    expect(await cache.setIfPlausible('Things', list(10), count)).toBe(false);
+    expect((await cache.commit('Things', list(n), count))!.items).toHaveLength(100);
+    // Other pages in the build get the same data
+    expect((await cache.get())!.items).toHaveLength(100);
     expect(mockWriteFile).not.toHaveBeenCalled();
+    expect(outcomes()).toMatchObject([{ cacheFile: 'things.json', served: 'last-good' }]);
+  });
+
+  it('serves an incomplete result only when there is nothing better', async () => {
+    mockReadFile.mockRejectedValue(new Error('ENOENT'));
+    const cache = new FileCache<ListData>('things', { ttl: 1000 });
+
+    expect((await cache.commit('Things', list(3), count, { incomplete: 'page 2 blocked' }))!.items).toHaveLength(3);
+    expect(mockWriteFile).not.toHaveBeenCalled();
+    expect(outcomes()).toMatchObject([{ served: 'partial', reason: 'page 2 blocked' }]);
+  });
+
+  it('reports an empty result with no earlier copy as nothing', async () => {
+    mockReadFile.mockRejectedValue(new Error('ENOENT'));
+    const cache = new FileCache<ListData>('things', { ttl: 1000 });
+
+    expect(await cache.commit('Things', list(0), count)).toBeNull();
+    expect(outcomes()).toMatchObject([{ served: 'nothing' }]);
   });
 
   it('writes a plausible result', async () => {
     mockReadFile.mockRejectedValue(new Error('ENOENT'));
     const cache = new FileCache<ListData>('things', { ttl: 1000 });
 
-    expect(await cache.setIfPlausible('Things', list(10), count)).toBe(true);
+    expect((await cache.commit('Things', list(10), count))!.items).toHaveLength(10);
     expect(mockWriteFile).toHaveBeenCalledTimes(1);
+    expect(outcomes()).toMatchObject([{ served: 'fresh' }]);
   });
 });

@@ -190,7 +190,7 @@ export async function getMALData(): Promise<MALData | null> {
   if (!MAL_CLIENT_ID || !MAL_ACCESS_TOKEN) {
     log.info('MyAnimeList API credentials not configured, skipping...');
     log.info('Run: node scripts/get-mal-token.cjs to get credentials');
-    return cache.fallback('MyAnimeList');
+    return cache.fallback('MyAnimeList', 'MAL_CLIENT_ID or MAL_ACCESS_TOKEN is not set');
   }
 
   log.info('Fetching MyAnimeList data from official API...');
@@ -203,14 +203,11 @@ export async function getMALData(): Promise<MALData | null> {
       timestamp: Date.now(),
     };
 
-    // Save to cache, unless it came back empty or sharply shrunken
-    await cache.setIfPlausible('MyAnimeList', data, d => d.anime.length);
-
     log.info(`Fetched ${anime.length} anime from MyAnimeList`);
 
-    return data;
+    return cache.commit('MyAnimeList', data, d => d.anime.length);
   } catch (error) {
     log.error('Error fetching MyAnimeList data:', error);
-    return cache.fallback('MyAnimeList');
+    return cache.fallback('MyAnimeList', (error as Error).message);
   }
 }

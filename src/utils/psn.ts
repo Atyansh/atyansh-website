@@ -165,8 +165,8 @@ async function getPSNTitles(): Promise<PSNGame[]> {
   }));
 }
 
-async function psnFallback(): Promise<{ games: PSNGame[]; stats: PSNStats } | null> {
-  const stale = await cache.fallback('PSN');
+async function psnFallback(reason: string): Promise<{ games: PSNGame[]; stats: PSNStats } | null> {
+  const stale = await cache.fallback('PSN', reason);
   return stale ? { games: stale.games, stats: stale.stats } : null;
 }
 
@@ -188,7 +188,7 @@ export async function getPSNData(): Promise<{ games: PSNGame[]; stats: PSNStats 
 
     if (titles.length === 0) {
       log.error('No PSN titles found');
-      return psnFallback();
+      return psnFallback('No titles found');
     }
 
     // Calculate total trophies across all games
@@ -210,20 +210,18 @@ export async function getPSNData(): Promise<{ games: PSNGame[]; stats: PSNStats 
       totalTrophies,
     };
 
-    // Save to cache, unless the list sharply shrank
     const data: PSNData = {
       games: titles,
       stats,
       timestamp: Date.now(),
     };
-    await cache.setIfPlausible('PSN', data, d => d.games.length);
-
     log.info(`Fetched PSN data: ${stats.totalGames} games, ${totalTrophies.total} trophies`);
 
-    return { games: titles, stats };
+    const served = await cache.commit('PSN', data, d => d.games.length);
+    return served ? { games: served.games, stats: served.stats } : null;
   } catch (error) {
     log.error('Error fetching PSN data:', error);
-    return psnFallback();
+    return psnFallback((error as Error).message);
   }
 }
 

@@ -23,6 +23,14 @@ const GOODREADS_COOKIE = import.meta.env.GOODREADS_COOKIE;
 const USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:157.0) Gecko/20100101 Firefox/157.0';
 const PER_PAGE = 100;
 const MAX_PAGES = 50;
+const SHELVES: [string, BookStatus][] = [
+  ['read', 'finished'],
+  ['currently-reading', 'reading'],
+  ['to-read', 'want-to-read'],
+];
+// Thumbnails come as ._SX50_., ._SY75_. or ._SX50_SY75_.; dropping the size
+// suffix gives the full-size cover, as the RSS feed's book_large_image_url did
+const COVER_SIZE = /\._(?:S[XY]\d+_)+\./;
 
 export interface GoodreadsBook {
   title: string;
@@ -128,10 +136,8 @@ export function parseShelfPage(html: string, status: BookStatus): GoodreadsBook[
     const authorMatch = cell(row, 'author').match(/<a href="([^"]*)">([^<]*)<\/a>/);
     const author = authorMatch ? displayAuthor(decodeEntities(authorMatch[2]).trim(), authorMatch[1]) : 'Unknown Author';
 
-    // Thumbnails come as ._SX50_., ._SY75_. or ._SX50_SY75_.; dropping the size suffix gives the
-    // full-size cover, as the RSS feed's book_large_image_url did
     const coverMatch = cell(row, 'cover').match(/<img [^>]*src="([^"]*)"/);
-    const coverImage = coverMatch ? coverMatch[1].replace(/\._(?:S[XY]\d+_)+\./, '.') : '';
+    const coverImage = coverMatch ? coverMatch[1].replace(COVER_SIZE, '.') : '';
 
     const ratingMatch = cell(row, 'rating').match(/data-rating="([\d.]+)"/);
     const ratingValue = ratingMatch ? Math.round(parseFloat(ratingMatch[1])) : 0;
@@ -160,10 +166,61 @@ export function parseShelfPage(html: string, status: BookStatus): GoodreadsBook[
 }
 
 /**
+ * Parse Goodreads' embeddable shelf widget: a script that writes the shelf as
+ * HTML held in a JS string. It has no dates. Throws if it isn't the widget.
+ */
+export function parseShelfWidget(script: string, status: BookStatus): GoodreadsBook[] {
+  if (!script.includes('gr_custom_container_')) throw new Error('Not a Goodreads shelf widget');
+  const html = script.replace(/\\n/g, ' ').replace(/\\(["'/])/g, '$1');
+  const books: GoodreadsBook[] = [];
+
+  for (const block of html.split('class="gr_custom_each_container_"').slice(1)) {
+    const linkMatch = block.match(/<a title="([^"]*)"[^>]*href="(https:\/\/www\.goodreads\.com\/review\/show\/\d+)/);
+    if (!linkMatch) continue;
+    const authorMatch = block.match(/class="gr_custom_author_"[\s\S]*?<a [^>]*>([^<]*)<\/a>/);
+    const coverMatch = block.match(/<img alt="[^"]*"[^>]*src="([^"]*)"/);
+    const stars = block.match(/red_star_active/g)?.length ?? 0;
+    books.push({
+      title: decodeEntities(linkMatch[1]),
+      author: authorMatch ? decodeEntities(authorMatch[1]).trim() : 'Unknown Author',
+      coverImage: coverMatch ? coverMatch[1].replace(COVER_SIZE, '.') : '',
+      rating: stars > 0 ? stars : undefined,
+      status,
+      link: linkMatch[2],
+    });
+  }
+  return books;
+}
+
+/**
+ * Backup source: the public widget, which needs no sign-in. What it lacks
+ * (dates, ISBN) is filled in from the previous copy, so only books added since
+ * the last signed-in fetch go without. It lists at most 100 books per shelf;
+ * beyond that, the previous copy's remaining books are kept.
+ */
+async function fetchFromWidget(userId: string, previous: GoodreadsBook[]): Promise<GoodreadsBook[]> {
+  const known = new Map(previous.map(book => [book.link, book]));
+  const shelves = await Promise.all(SHELVES.map(async ([shelf, status]) => {
+    const response = await fetchWithRetry(
+      `https://www.goodreads.com/review/custom_widget/${userId}?shelf=${shelf}&num_books=${PER_PAGE}&show_author=1&show_cover=1&show_rating=1&show_title=1`,
+      { headers: { 'User-Agent': USER_AGENT } },
+      { maxRetries: 2, initialDelayMs: 1000 },
+    );
+    if (response.status !== 200) throw new Error(`Goodreads ${shelf} widget returned ${response.status}`);
+    const books = parseShelfWidget(await response.text(), status)
+      .map(book => ({ ...known.get(book.link), ...book }));
+    if (books.length < PER_PAGE) return books;
+    const listed = new Set(books.map(book => book.link));
+    return [...books, ...previous.filter(book => book.status === status && !listed.has(book.link))];
+  }));
+  return shelves.flat();
+}
+
+/**
  * Fetch every page of a Goodreads shelf. Throws on failure so an
  * unreachable shelf isn't mistaken for an empty one.
  */
-async function fetchShelf(userId: string, shelf: string, status: BookStatus): Promise<GoodreadsBook[]> {
+async function fetchShelf(userId: string, shelf: string, status: BookStatus, emptyPages: string[]): Promise<GoodreadsBook[]> {
   log.info(`Fetching Goodreads ${shelf} shelf...`);
   const books: GoodreadsBook[] = [];
 
@@ -184,12 +241,25 @@ async function fetchShelf(userId: string, shelf: string, status: BookStatus): Pr
     if (response.status >= 300 && response.status < 400 && /sign_?in/.test(response.headers.get('location') || '')) {
       throw new GoodreadsSignedOutError();
     }
+    // Goodreads' bot check answers 202, which response.ok counts as success
+    if (response.status === 202 || response.headers.get('x-amzn-waf-action')) {
+      throw new Error(`Goodreads served a bot check instead of the ${shelf} shelf (HTTP ${response.status})`);
+    }
     if (!response.ok) {
       throw new Error(`Failed to fetch Goodreads ${shelf} shelf page ${page}: ${response.status}`);
     }
 
-    const pageBooks = parseShelfPage(await response.text(), status);
+    const html = await response.text();
+    const pageBooks = parseShelfPage(html, status);
     books.push(...pageBooks);
+    if (page === 1 && pageBooks.length === 0) {
+      // Either the shelf is empty or this isn't the shelf page we expect (a
+      // bot check, a redesign). Log enough to tell which from the build log.
+      const title = /<title>([\s\S]*?)<\/title>/i.exec(html)?.[1].replace(/\s+/g, ' ').trim() ?? 'none';
+      const summary = `No book rows on ${shelf} shelf: HTTP ${response.status}, ${html.length} chars, title "${title}", books table ${html.includes('id="booksBody"') ? 'present' : 'missing'}`;
+      log.warn(summary);
+      emptyPages.push(summary);
+    }
     if (pageBooks.length < PER_PAGE) break;
   }
 
@@ -209,39 +279,45 @@ export async function getGoodreadsData(): Promise<GoodreadsData | null> {
 
   if (!GOODREADS_USER_ID || !GOODREADS_COOKIE) {
     log.info('GOODREADS_USER_ID or GOODREADS_COOKIE not configured, skipping...');
-    return cache.fallback('Goodreads');
+    return cache.fallback('Goodreads', 'GOODREADS_USER_ID or GOODREADS_COOKIE is not set');
   }
 
   log.info('Fetching Goodreads data...');
 
   try {
-    // Fetch all shelves in parallel
-    const [readBooks, currentlyReadingBooks, wantToReadBooks] = await Promise.all([
-      fetchShelf(GOODREADS_USER_ID, 'read', 'finished'),
-      fetchShelf(GOODREADS_USER_ID, 'currently-reading', 'reading'),
-      fetchShelf(GOODREADS_USER_ID, 'to-read', 'want-to-read'),
-    ]);
-
-    const allBooks = [...readBooks, ...currentlyReadingBooks, ...wantToReadBooks];
+    let allBooks: GoodreadsBook[];
+    try {
+      const emptyPages: string[] = [];
+      allBooks = (await Promise.all(
+        SHELVES.map(([shelf, status]) => fetchShelf(GOODREADS_USER_ID, shelf, status, emptyPages))
+      )).flat();
+      // Every shelf empty means the pages weren't what we expect, not that the
+      // library vanished
+      if (allBooks.length === 0) throw new Error(`No books on any shelf. ${emptyPages[0]}`);
+    } catch (error) {
+      log.warn(`Signed-in shelves failed (${(error as Error).message}); trying the public widget`);
+      const previous = await cache.getStale();
+      allBooks = await fetchFromWidget(GOODREADS_USER_ID, previous?.books ?? []).catch((widgetError) => {
+        log.warn(`Public widget failed too: ${(widgetError as Error).message}`);
+        return [];
+      });
+      // Report the original failure: that's the one to fix
+      if (allBooks.length === 0) throw error;
+      log.info(`Using ${allBooks.length} books from the public widget`);
+    }
 
     const data: GoodreadsData = {
       books: allBooks,
       timestamp: Date.now(),
     };
 
-    // Save to cache, unless it came back empty or sharply shrunken
-    await cache.setIfPlausible('Goodreads', data, d => d.books.length);
-
     log.info(`Fetched ${allBooks.length} total books from Goodreads`);
-    log.info(`  - ${readBooks.length} finished`);
-    log.info(`  - ${currentlyReadingBooks.length} currently reading`);
-    log.info(`  - ${wantToReadBooks.length} want to read`);
 
-    return data;
+    return cache.commit('Goodreads', data, d => d.books.length);
   } catch (error) {
     // Don't cache anything: an empty result here would overwrite the last
     // good copy in the build-cache bucket.
     log.error('Error fetching Goodreads data:', error);
-    return cache.fallback('Goodreads');
+    return cache.fallback('Goodreads', (error as Error).message);
   }
 }

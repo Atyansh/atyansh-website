@@ -80,7 +80,9 @@ async function scrapePage(browser: Awaited<ReturnType<Awaited<typeof import('pup
           { timeout: 15000 }
         ).catch(() => {});
 
-        await page.waitForSelector('.poster-list', { timeout: 10000 });
+        // Wait for the film cards themselves (what's extracted below), not the
+        // list around them, so a renamed wrapper class can't fail the scrape.
+        await page.waitForSelector('.react-component[data-item-name]', { timeout: 10000 });
 
         // Extract film data from the listing HTML. Each card carries its slug and
         // film id (in data-postered-identifier), which is everything needed to build
@@ -190,8 +192,8 @@ async function scrapePage(browser: Awaited<ReturnType<Awaited<typeof import('pup
             const pageUrl = page.url();
             const html = await page.content();
             log.error(`Scrape failed for ${url}`);
-            log.debug(`Page title: "${pageTitle}"`);
-            log.debug(`Current URL: ${pageUrl}`);
+            log.info(`Page title: "${pageTitle}"`);
+            log.info(`Current URL: ${pageUrl}`);
             log.debug(`HTML preview (first 1000 chars):`);
             log.debug(html.substring(0, 1000));
           } catch (debugError) {
@@ -413,7 +415,7 @@ export async function getLetterboxdData(): Promise<LetterboxdData | null> {
 
   if (!LETTERBOXD_USERNAME) {
     log.info('Letterboxd username not configured, skipping...');
-    return cache.fallback('Letterboxd');
+    return cache.fallback('Letterboxd', 'LETTERBOXD_USERNAME is not set');
   }
 
   log.info('Fetching Letterboxd data...');
@@ -429,10 +431,17 @@ export async function getLetterboxdData(): Promise<LetterboxdData | null> {
     // Scrape first page to determine total number of pages
     const firstUrl = `https://letterboxd.com/${LETTERBOXD_USERNAME}/films/`;
     log.info('Fetching page 1...');
-    const { films: firstPageFilms, maxPage } = await scrapePage(browser, firstUrl);
-    allMovies.push(...firstPageFilms);
-
-    log.info(`Found ${maxPage} total pages`);
+    let firstPageFilms: LetterboxdMovie[] = [];
+    let maxPage = 0;
+    let firstPageError: unknown;
+    try {
+      ({ films: firstPageFilms, maxPage } = await scrapePage(browser, firstUrl, 1));
+      allMovies.push(...firstPageFilms);
+      log.info(`Found ${maxPage} total pages`);
+    } catch (error) {
+      log.error(`Page 1 blocked (${(error as Error).message}); switching to the RSS feed`);
+      firstPageError = error;
+    }
 
     // Fetch remaining listing pages one at a time with a small gap. Parallel
     // hits from a single datacenter IP are what trip Cloudflare's bot
@@ -444,8 +453,9 @@ export async function getLetterboxdData(): Promise<LetterboxdData | null> {
     // (Cloud Build gets a challenge the stealth browser can't clear, even
     // after 60s), while page 1 and the RSS feed still load. So a blocked page
     // no longer fails the whole fetch: one retry, then fall back to merging
-    // page 1 + RSS onto the last full list.
-    let fullScrape = true;
+    // page 1 + RSS onto the last full list. Since 2026-12-21 page 1 is
+    // sometimes blocked too; then it's RSS alone onto the last full list.
+    let fullScrape = !firstPageError;
     for (let pageNum = 2; pageNum <= maxPage; pageNum++) {
       await new Promise(resolve => setTimeout(resolve, 500));
       log.info(`Fetching page ${pageNum}...`);
@@ -461,10 +471,12 @@ export async function getLetterboxdData(): Promise<LetterboxdData | null> {
     }
 
     let lastFullScrape: number | undefined = Date.now();
-    let persist = true;
+    let incomplete: string | undefined;
     // The feed carries watch dates/rewatches for recent entries; the previous
     // copy keeps the ones that have since scrolled out of it
     const [rssMovies, previous] = await Promise.all([fetchRSSMovies(), cache.getStale()]);
+    // Nothing new to merge, or nothing to merge it onto
+    if (firstPageError && (rssMovies.length === 0 || !previous)) throw firstPageError;
     if (fullScrape) {
       const enriched = addDiaryDetails(allMovies, rssMovies, previous?.movies ?? []);
       allMovies.length = 0;
@@ -474,8 +486,7 @@ export async function getLetterboxdData(): Promise<LetterboxdData | null> {
         // Caching this would overwrite the last full list in the build-cache
         // bucket with a truncated one. Serve it, but skip the cache so the
         // good copy survives and the health check flags the missing file.
-        log.error('No previous Letterboxd data to merge onto — serving page 1 + RSS only, not caching');
-        persist = false;
+        incomplete = 'Pages 2+ were blocked and there is no earlier list to merge onto';
       }
       const merged = mergeIncremental(firstPageFilms, rssMovies, previous?.movies ?? []);
       log.info(`Incremental update: ${firstPageFilms.length} from page 1, ${rssMovies.length} from RSS, ${previous?.movies.length ?? 0} previous -> ${merged.length} movies`);
@@ -544,21 +555,15 @@ export async function getLetterboxdData(): Promise<LetterboxdData | null> {
       lastFullScrape,
     };
 
-    if (persist) {
-      await cache.setIfPlausible('Letterboxd', data, d => d.movies.length);
-    }
-
     log.info(fullScrape
       ? `Fetched ${allMovies.length} movies from Letterboxd across ${maxPage} pages`
       : `Fetched ${allMovies.length} movies from Letterboxd (incremental; last full scrape ${lastFullScrape ? new Date(lastFullScrape).toISOString() : 'never'})`);
 
-    return data;
+    return cache.commit('Letterboxd', data, d => d.movies.length, { incomplete });
   } catch (error) {
     log.error('Error fetching Letterboxd data:', error);
     // Serve last-known-good data rather than shipping a blank movies page.
-    // The stale timestamp still trips the post-build health check, so the
-    // failure is alerted either way.
-    return cache.fallback('Letterboxd');
+    return cache.fallback('Letterboxd', (error as Error).message);
   } finally {
     await browser.close().catch(() => {});
   }

@@ -167,11 +167,16 @@ export function parseShelfPage(html: string, status: BookStatus): GoodreadsBook[
 
 /**
  * Parse Goodreads' embeddable shelf widget: a script that writes the shelf as
- * HTML held in a JS string. It has no dates. Throws if it isn't the widget.
+ * HTML held in a JS string. It has no dates. Asked for an empty shelf, it
+ * returns the `read` shelf instead; the header link names the shelf it really
+ * is. Throws if it isn't the widget.
  */
-export function parseShelfWidget(script: string, status: BookStatus): GoodreadsBook[] {
+export function parseShelfWidget(script: string, shelf: string, status: BookStatus): GoodreadsBook[] {
   if (!script.includes('gr_custom_container_')) throw new Error('Not a Goodreads shelf widget');
   const html = script.replace(/\\n/g, ' ').replace(/\\(["'/])/g, '$1');
+  const actualShelf = html.match(/class="gr_custom_header_"[\s\S]*?[?&]shelf=([^&"]+)/)?.[1];
+  if (!actualShelf) throw new Error('Goodreads shelf widget does not say which shelf it is');
+  if (actualShelf !== shelf) return [];
   const books: GoodreadsBook[] = [];
 
   for (const block of html.split('class="gr_custom_each_container_"').slice(1)) {
@@ -207,7 +212,7 @@ async function fetchFromWidget(userId: string, previous: GoodreadsBook[]): Promi
       { maxRetries: 2, initialDelayMs: 1000 },
     );
     if (response.status !== 200) throw new Error(`Goodreads ${shelf} widget returned ${response.status}`);
-    const books = parseShelfWidget(await response.text(), status)
+    const books = parseShelfWidget(await response.text(), shelf, status)
       .map(book => ({ ...known.get(book.link), ...book }));
     if (books.length < PER_PAGE) return books;
     const listed = new Set(books.map(book => book.link));

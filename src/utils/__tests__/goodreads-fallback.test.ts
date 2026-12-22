@@ -104,7 +104,7 @@ describe('getGoodreadsData from the public widget', () => {
     + String.raw`<img alt=\"\" src=\"https://s.gr-assets.com/images/layout/gr_flat_red_star_active.png\" />`.repeat(stars)
     + String.raw`<img alt=\"\" src=\"https://s.gr-assets.com/images/layout/gr_flat_red_star_inactive.png\" />`.repeat(5 - stars)
     + String.raw`<\/span>\n <div class=\"gr_custom_author_\">\n by <a rel=\"nofollow\" href=\"https://www.goodreads.com/author/show/1\">${author}<\/a>\n <\/div>\n <\/div>`;
-  const widget = (...books: string[]) => String.raw`var widget_code = ' <div class=\"gr_custom_container_\">` + books.join('') + `'`;
+  const widget = (...books: string[]) => String.raw`var widget_code = ' <div class=\"gr_custom_container_\">\n <h2 class=\"gr_custom_header_\">\n <a rel=\"nofollow\" href=\"https://www.goodreads.com/review/list/123-x?shelf=read&amp;utm_medium=api\">Books<\/a>\n <\/h2>` + books.join('') + `'`;
 
   it('is used when the shelves are behind a bot check, keeping known dates', async () => {
     vi.clearAllMocks();
@@ -114,9 +114,8 @@ describe('getGoodreadsData from the public widget', () => {
     });
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (!url.includes('custom_widget')) return new Response('', { status: 202, headers: { 'x-amzn-waf-action': 'challenge' } });
-      return new Response(url.includes('shelf=read')
-        ? widget(book(11, String.raw`Death\'s End (Remembrance, #3)`, 'Liu Cixin', 5), book(12, 'New Book', 'B &amp; C', 0))
-        : widget());
+      // The other two shelves are empty, so Goodreads returns this one for them too
+      return new Response(widget(book(11, String.raw`Death\'s End (Remembrance, #3)`, 'Liu Cixin', 5), book(12, 'New Book', 'B &amp; C', 0)));
     }));
     const { getGoodreadsData } = await loadGoodreads();
 

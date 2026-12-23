@@ -28,7 +28,7 @@ report without sending a DM (the preview build uses it).
 9. Nintendo Switch (`NINTENDO_SESSION_TOKEN`, a Nintendo Account session token valid ~2 years) — play history read from Nintendo's app API. Two checks: "Nintendo Switch" (the fetch failed; "Nintendo sign-in was rejected" in the log means the login expired or was revoked, and the site keeps the last good games) and "Nintendo (login expiry)", which reads the token's expiry and alerts only in the last 30 days before it.
 
 **Web scraping / public APIs (no credentials):**
-10. Letterboxd (username-based; pages Cloudflare blocks, page 1 included, are covered by merging the RSS feed onto the previous list). The merge never picks up rating changes or removals on older films; `lastFullScrape` in the cache records when every page last loaded (a build from a home connection refreshes it). Two checks: "Letterboxd" (nothing usable loaded) and "Letterboxd (backup)", which alerts once when builds start relying on the RSS feed alone, not on every build after that
+10. Letterboxd (username-based; pages Cloudflare blocks, page 1 included, are covered by merging the RSS feed onto the previous list). The merge never picks up rating changes or removals on older films; `lastFullScrape` in the cache records when every page last loaded (every build tries the full list first, so this catches up by itself when Letterboxd lets one through). Two checks: "Letterboxd" (nothing usable loaded) and "Letterboxd (backup)", which alerts once when builds start relying on the RSS feed alone, not on every build after that
 11. Kaya climbing stats (grade pyramid + send videos)
 
 ## How It Works

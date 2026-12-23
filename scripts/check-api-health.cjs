@@ -133,8 +133,8 @@ const APIs = [
     cacheFile: 'letterboxd-data.json',
     onlyWhenFresh: true,
     checkFn: (data) => !data.switchedToRss,
-    failReason: () => 'Letterboxd is blocking the build, so the movies page now updates from its RSS feed. New films still appear, but changed ratings and removals on older ones do not. Sent once, when this starts',
-    renewal: 'Nothing is broken. For a full refresh, run npm run build:fresh from a home connection',
+    failReason: () => 'Letterboxd is blocking the build, so the movies page now updates from its RSS feed. Films you log still appear with their rating, watch date and poster. Films marked watched without a log, and rating changes or removals on older films, wait until Letterboxd lets a build through. Sent once, when this starts',
+    renewal: 'Nothing to do: every build tries the full list first and catches up by itself when it loads',
     requiresApiKey: false,
   },
   {

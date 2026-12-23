@@ -55,9 +55,15 @@ describe('toBooks', () => {
   it('lists authors, not translators or narrators', () => {
     const [book] = toBooks([row({}, { contributions: [
       { contribution: 'Translator', author: { name: 'Ken Liu' } },
-      { contribution: null, author: { name: 'Liu Cixin' } },
+      { contribution: 'Author', author: { name: 'Cixin Liu' } },
     ] })]);
-    expect(book.author).toBe('Liu Cixin');
+    expect(book.author).toBe('Cixin Liu');
+    // Comics credit the author as "Writer"
+    const [comic] = toBooks([row({}, { contributions: [
+      { contribution: 'Artist', author: { name: 'Fiona Staples' } },
+      { contribution: 'Writer', author: { name: 'Brian K. Vaughan' } },
+    ] })]);
+    expect(comic.author).toBe('Brian K. Vaughan');
   });
 
   it('leaves out private books and statuses the site does not show', () => {

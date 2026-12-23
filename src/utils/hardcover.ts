@@ -112,10 +112,10 @@ export function toBooks(rows: UserBook[]): HardcoverBook[] {
     const status = STATUSES[row.status_id];
     if (!status || !row.book?.title || row.privacy_setting_id === PRIVATE) return [];
     const { book } = row;
-    // Authors have no `contribution`; translators, narrators etc. do
+    // Illustrators, translators, narrators etc. are listed too, by role
     const people = book.contributions ?? [];
-    const authors = (people.some(p => !p.contribution) ? people.filter(p => !p.contribution) : people)
-      .flatMap(p => p.author?.name ?? []);
+    const writers = people.filter(p => !p.contribution || /^(co-?)?(author|writer)$/i.test(p.contribution));
+    const authors = (writers.length > 0 ? writers : people).flatMap(p => p.author?.name ?? []);
     const rating = Number(row.rating);
     return [{
       title: book.title!,

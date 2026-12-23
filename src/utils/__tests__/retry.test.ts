@@ -32,16 +32,6 @@ describe('isTransientError', () => {
     });
   });
 
-  describe('browser errors', () => {
-    it('returns true for browser disconnected', () => {
-      expect(isTransientError(new Error('browser disconnected'))).toBe(true);
-    });
-
-    it('returns true for target closed', () => {
-      expect(isTransientError(new Error('target closed'))).toBe(true);
-    });
-  });
-
   describe('server errors', () => {
     it('returns true for 500', () => {
       expect(isTransientError(new Error('500 Internal Server Error'))).toBe(true);

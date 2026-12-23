@@ -48,10 +48,6 @@ export function isTransientError(error: unknown): boolean {
   const timeoutErrors = [
     'timeout',
     'timed out',
-    'navigation timeout',
-    'waiting for selector',
-    'waiting for function',
-    'protocol error',
   ];
 
   // Server errors (5xx) are transient
@@ -76,7 +72,7 @@ export function isTransientError(error: unknown): boolean {
   }
 
   // Check if error matches any transient pattern
-  const allTransientPatterns = [...networkErrors, ...timeoutErrors, ...browserErrors, ...serverErrors];
+  const allTransientPatterns = [...networkErrors, ...timeoutErrors, ...serverErrors];
 
   for (const pattern of allTransientPatterns) {
     if (errorMessage.includes(pattern) || errorName.includes(pattern)) {

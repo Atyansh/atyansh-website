@@ -53,6 +53,10 @@ export interface LetterboxdData {
   // When every listing page was last scraped successfully. Builds that can't
   // reach pages 2+ merge page 1 + RSS onto the previous list instead.
   lastFullScrape?: number;
+  // This build got nothing but the RSS feed
+  rssOnly?: boolean;
+  // ...and the build before it didn't (the health check alerts on this once)
+  switchedToRss?: boolean;
 }
 
 /**
@@ -553,6 +557,8 @@ export async function getLetterboxdData(): Promise<LetterboxdData | null> {
       movies: allMovies,
       timestamp: Date.now(),
       lastFullScrape,
+      rssOnly: Boolean(firstPageError),
+      switchedToRss: Boolean(firstPageError) && !previous?.rssOnly,
     };
 
     log.info(fullScrape

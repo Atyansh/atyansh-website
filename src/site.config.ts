@@ -18,7 +18,7 @@
  */
 
 export type IntegrationId =
-  | 'goodreads'
+  | 'hardcover'
   | 'spotify'
   | 'letterboxd'
   | 'tmdb'
@@ -122,7 +122,7 @@ export const siteConfig: SiteConfig = {
     featuredPlaylists: ['Songs I actually listen to', 'Focus'],
   },
   integrations: {
-    goodreads: true,
+    hardcover: true,
     spotify: true,
     letterboxd: true,
     tmdb: true,

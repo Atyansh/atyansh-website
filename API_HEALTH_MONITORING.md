@@ -4,7 +4,7 @@ This guide explains how to set up Discord notifications for API health monitorin
 
 ## Overview
 
-The API health monitoring system runs 13 integration checks after each build and sends Discord notifications if any fail:
+The API health monitoring system runs 14 integration checks after each build and sends Discord notifications if any fail:
 
 Only **enabled** integrations are checked: an entry is skipped (listed as
 "Skipped" in the report, never alerted) when its integration is switched off
@@ -24,11 +24,11 @@ report without sending a DM (the preview build uses it).
 5. IGDB (access token for game covers)
 6. TMDB (long-lived access token)
 7. Kaya login (`KAYA_REFRESH_TOKEN`, from Firefox on a Mac) — alerts when the logged-in ascents query fails and the build fell back to the capped public queries. The alert shows the failure reason with tokens redacted. Skipped when there's no fresh Kaya data at all ("Kaya climbing stats" already alerts then).
-8. Goodreads (`GOODREADS_COOKIE`, a signed-in session) — shelf RSS is gone, so shelves are scraped signed in. A silent re-sign-in is attempted before every build, but Amazon only allowed it for about an hour after a password sign-in (tested October 2026), so expect to paste a fresh cookie about once a year. Two checks: "Goodreads" (a shelf failed or the cookie is dead; the site keeps the last good books) and "Goodreads (login expiry)", which reads the login's expiry from the cookie and alerts only in the last 30 days before it. A refused silent renewal on its own doesn't alert. Since mid-December 2026 Goodreads serves Google Cloud a bot check (HTTP 202) instead of the shelves, so builds use the public widget, with dates filled in from the previous copy; books added since have no dates until a build from a home connection reaches the shelves. No alert while the widget works; the build log's [Goodreads] lines say which source was used.
+8. Hardcover (`HARDCOVER_API_TOKEN`) — books, read from Hardcover's GraphQL API. Two checks: "Hardcover" (the fetch failed; HTTP 401 in the reason means the token expired or was revoked, and the site keeps the last good books) and "Hardcover (token expiry)", which alerts in the last 30 days before the date in `HARDCOVER_TOKEN_EXPIRES_AT`. Without that date there's no early warning, only the first check.
 9. Nintendo Switch (`NINTENDO_SESSION_TOKEN`, a Nintendo Account session token valid ~2 years) — play history read from Nintendo's app API. Two checks: "Nintendo Switch" (the fetch failed; "Nintendo sign-in was rejected" in the log means the login expired or was revoked, and the site keeps the last good games) and "Nintendo (login expiry)", which reads the token's expiry and alerts only in the last 30 days before it.
 
 **Web scraping / public APIs (no credentials):**
-10. Letterboxd (username-based; pages Cloudflare blocks, page 1 included, are covered by merging the RSS feed onto the previous list). The merge never picks up rating changes or removals on older films; `lastFullScrape` in the cache records when every page last loaded (a build from a home connection refreshes it)
+10. Letterboxd (username-based; pages Cloudflare blocks, page 1 included, are covered by merging the RSS feed onto the previous list). The merge never picks up rating changes or removals on older films; `lastFullScrape` in the cache records when every page last loaded (a build from a home connection refreshes it). Two checks: "Letterboxd" (nothing usable loaded) and "Letterboxd (backup)", which alerts once when builds start relying on the RSS feed alone, not on every build after that
 11. Kaya climbing stats (grade pyramid + send videos)
 
 ## How It Works

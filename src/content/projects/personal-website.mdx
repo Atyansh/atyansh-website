@@ -1,6 +1,6 @@
 ---
 title: 'Personal Website'
-description: 'This site: a static Astro site rebuilt every night from 10 sources, from Spotify and Steam to Goodreads and my climbing gym. Written entirely with Claude Code.'
+description: 'This site: a static Astro site rebuilt every night from 10 sources, from Spotify and Steam to Hardcover and my climbing gym. Written entirely with Claude Code.'
 # The audio system is a hidden feature (visit with ?audio=on to reveal it).
 # Frontmatter is static and feeds public meta tags / project cards, so it
 # deliberately omits the audio mentions ('Web Audio API', description).
@@ -28,16 +28,16 @@ The site is fully static. Everything is fetched at build time, and a build runs 
 - **Movies:** my Letterboxd diary, ratings and posters, scraped.
 - **TV:** a "watched" list and my ratings on TMDB.
 - **Anime:** the MyAnimeList API.
-- **Books:** Goodreads shelves, scraped with a signed-in session since Goodreads removed its RSS feeds in 2026.
+- **Books:** my Hardcover library, from its GraphQL API. Books lived on Goodreads until December 2026, when it started answering my builds with a bot check.
 - **Climbing:** Kaya's GraphQL API, for my grade pyramid, send history and send videos.
 
 Most of these aren't stable APIs. Tokens expire on schedules from a day to a year, Letterboxd sits behind Cloudflare, and Goodreads and Trakt (which the TV page used to rely on) have both shut down the interfaces I started with. The interesting part of this project is keeping a page full of other people's data working every day without me looking at it.
 
 ## Keeping it running
 
-- **Tokens refresh themselves.** Before each build a script tests the credentials that expire, renews them (MyAnimeList, PSN and IGDB tokens, plus a Goodreads re-sign-in when Amazon allows one) and writes any that changed back to Google Secret Manager in a single validated write. All credentials live in one JSON secret, and the last three versions are kept for rollback.
+- **Tokens refresh themselves.** Before each build a script tests the credentials that expire, renews them (MyAnimeList, PSN and IGDB tokens) and writes any that changed back to Google Secret Manager in a single validated write. All credentials live in one JSON secret, and the last three versions are kept for rollback.
 - **Bad data never replaces good data.** Each build starts from the previous build's cache. A source that fails, comes back empty, or returns less than half of what it had before keeps yesterday's data instead of blanking its page. Sources that can only be partly fetched, like Letterboxd past page 1 or Kaya's capped public queries, are merged onto the previous copy.
-- **I hear about problems on Discord.** After every build a health check looks for a fresh cache file from each source and DMs me with what broke and how to fix it. Build or test failures DM me too, and a failed build never deploys. Where an expiry date is known in advance, as with the Goodreads login, the alert comes in the last 30 days rather than on the day.
+- **I hear about problems on Discord.** After every build a health check looks for a fresh cache file from each source and DMs me with what broke and how to fix it. Build or test failures DM me too, and a failed build never deploys. Where an expiry date is known in advance, as with the Hardcover token, the alert comes in the last 30 days rather than on the day.
 - **The build has only the permissions it needs.** Cloud Build runs as a service account limited to deploying to Firebase, reading and updating its one secret, and its own storage bucket.
 
 <ArchitectureDiagram />

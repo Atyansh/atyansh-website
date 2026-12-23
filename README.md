@@ -19,7 +19,7 @@ A modern, privacy-focused personal website built with Astro and Tailwind CSS, fe
 - 🎬 **Movies** - Show watched films from Letterboxd
 - 📺 **TV Shows** - Track watched shows via a TMDB list with ratings
 - 📺 **Anime** - Track anime watching from MyAnimeList
-- 📚 **Books** - Display reading list from Goodreads
+- 📚 **Books** - Display reading list from Hardcover
 - 🧗 **Climbing** - Display bouldering stats, grade pyramid, and send videos from Kaya
 
 ### Ambient Audio System
@@ -109,7 +109,7 @@ An integration is **enabled** when its toggle in `site.config.ts` is on **and** 
 
 | Integration | Page | Required keys | Optional keys | Where to get them | Setup script |
 |---|---|---|---|---|---|
-| Goodreads | `/books` | `GOODREADS_USER_ID`, `GOODREADS_COOKIE` | | User id from your profile URL; Cookie header of a signed-in goodreads.com request | (renewed by `refresh-tokens.cjs`) |
+| Hardcover | `/books` | `HARDCOVER_API_TOKEN` | `HARDCOVER_TOKEN_EXPIRES_AT` | Token from [hardcover.app/account/api](https://hardcover.app/account/api) (scopes `read:library`, `read:catalog`, `read:me`) and its expiry date | |
 | Spotify | `/music` | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REFRESH_TOKEN` | | App at developer.spotify.com/dashboard | `node scripts/get-spotify-token.cjs` |
 | Letterboxd | `/movies` | `LETTERBOXD_USERNAME` | | Your username (public scraping) | |
 | TMDB | `/tv` | `TMDB_ACCESS_TOKEN`, `TMDB_ACCOUNT_OBJECT_ID`, `TMDB_TV_LIST_ID` | `TMDB_READ_TOKEN` | Read token at themoviedb.org/settings/api | `node scripts/setup-tmdb.cjs` |
@@ -340,34 +340,30 @@ MyAnimeList uses OAuth2. Use the included helper script.
 
 **Note:** Access tokens expire after ~31 days. Use the refresh token to get new ones (the site handles this automatically).
 
-### 8. Goodreads (Book Tracking)
+### 8. Hardcover (Book Tracking)
 
 **What you need:**
-- Your Goodreads user ID
-- A signed-in Goodreads session cookie
+- A [Hardcover](https://hardcover.app) account
+- An API token
 
 **Steps:**
-1. Log in to https://www.goodreads.com
-2. Go to your profile
-3. Copy the number from the URL: `goodreads.com/user/show/12345678-your-name`
-4. Open DevTools → Network, reload, click the first `goodreads.com` request, and copy the whole `Cookie` request header
-5. Add to `.env`:
+1. Go to https://hardcover.app/account/api and create a token with the scopes `read:library`, `read:catalog` and `read:me`
+2. Note the expiry date you choose for it
+3. Add to `.env`:
    ```bash
-   GOODREADS_USER_ID=12345678
-   GOODREADS_COOKIE='...whole cookie header...'
+   HARDCOVER_API_TOKEN=your_token
+   HARDCOVER_TOKEN_EXPIRES_AT=2027-12-31   # the token's expiry date
    ```
-6. Push both to `SITE_SECRETS` (the cookie must be single-quoted in `.env`; the sync script handles the spaces in it):
+4. Push both to `SITE_SECRETS`:
    ```bash
-   node scripts/push-secrets.cjs GOODREADS_USER_ID GOODREADS_COOKIE
+   node scripts/push-secrets.cjs HARDCOVER_API_TOKEN HARDCOVER_TOKEN_EXPIRES_AT
    ```
 
-**Note:** Goodreads removed shelf RSS feeds in October 2026 and shelf pages now require sign-in, so the build scrapes your signed-in shelf pages (`/review/list/<id>`).
+**What's shown:** books marked Read, Currently Reading and Want to Read. Paused, did-not-finish and ignored books are left out, and so is anything you've set to private on Hardcover.
 
-The session rests on Amazon's login cookies, which expire a year after they're issued and which Goodreads never renews. Before every build `scripts/refresh-tokens.cjs` tries a silent re-sign-in (Amazon's sign-in without `max_auth_age=0` can re-issue the cookies for a still-valid session, no password needed), checks the renewed cookie loads a shelf, and saves it to `SITE_SECRETS`.
+**When the token expires**, repeat the steps above. The "Hardcover (token expiry)" health check alerts in the last 30 days before `HARDCOVER_TOKEN_EXPIRES_AT`. If the token stops working sooner (Hardcover's API is in beta and may reset tokens), the "Hardcover" check alerts and the site keeps serving the last good books.
 
-**In practice Amazon only allowed the silent re-sign-in for about an hour after a password sign-in** (tested October 2026); after that it asks for the password, so renewal fails and the existing cookie is kept. Expect to paste a fresh cookie about once a year, when the one-year login expires.
-
-You also need a new cookie if the login is killed (changing your Goodreads/Amazon password, or "sign out of all devices"). The "Goodreads" health check alerts when the shelves stop loading, and the site keeps serving the last good books until you paste a new cookie. The "Goodreads (login expiry)" check reads the login's expiry from the cookie (Amazon's `session-id-time`) and alerts only in the last 30 days before it, so a refused silent renewal on its own never sends a DM.
+**Why not Goodreads?** Goodreads closed its API to new users, removed its shelf RSS feeds in October 2026, and since December 2026 has answered Google Cloud with a bot check instead of the shelves.
 
 ### 9. TMDB (TV Show Tracking)
 
@@ -499,7 +495,7 @@ npm test          # Run all tests once
 npm run test:watch  # Run tests in watch mode
 ```
 
-Tests use [Vitest](https://vitest.dev/) and cover caching and last-known-good fallback, retry logic, Letterboxd RSS and Goodreads shelf parsing, the `SITE_SECRETS` write rules, and utility functions.
+Tests use [Vitest](https://vitest.dev/) and cover caching and last-known-good fallback, retry logic, Letterboxd RSS and Hardcover library parsing, the `SITE_SECRETS` write rules, and utility functions.
 
 ## Project Structure
 
@@ -763,11 +759,10 @@ If you accidentally commit secrets:
 
 ### Web Scraping Issues
 
-**Letterboxd, Goodreads, Kaya rely on scraping/public APIs:**
+**Letterboxd, Kaya rely on scraping/public APIs:**
 - If these fail, the site structure may have changed
 - Letterboxd pages 2+ are Cloudflare-blocked from Cloud Build IPs (they load fine from a home connection, so local builds won't reproduce it); builds merge page 1 + RSS onto the previous list instead
 - Kaya's public queries are capped at 200 results; the full list needs a working `KAYA_REFRESH_TOKEN`
-- Goodreads needs a signed-in `GOODREADS_COOKIE`; a 302 to `/user/sign_in` means it has expired
 - Check the respective utility file in `src/utils/`
 - Update selectors or scraping logic
 

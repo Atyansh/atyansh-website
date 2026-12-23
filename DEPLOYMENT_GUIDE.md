@@ -299,7 +299,7 @@ The build automatically monitors every **enabled** API integration and sends Dis
 
 **Monitored APIs:**
 - With API keys (self-healing): Spotify, MyAnimeList, IGDB
-- With API keys (manual renewal): Steam, PSN, TMDB, Kaya login (`KAYA_REFRESH_TOKEN`), Goodreads (`GOODREADS_COOKIE`; a silent re-sign-in is attempted each build but Amazon usually refuses it, so expect a fresh cookie about once a year)
+- With API keys (manual renewal): Steam, PSN, TMDB, Kaya login (`KAYA_REFRESH_TOKEN`), Hardcover (`HARDCOVER_API_TOKEN`; expires on the date chosen when it was made, recorded in `HARDCOVER_TOKEN_EXPIRES_AT`)
 - Web scraping/public APIs: Letterboxd, Kaya (climbing)
 - Nintendo Switch: your Nintendo Account's play history (`NINTENDO_SESSION_TOKEN`, see README)
 
@@ -309,7 +309,7 @@ The build automatically monitors every **enabled** API integration and sends Dis
 - Checks that data was successfully fetched
 - Sends a Discord DM via bot if any API fails
 - Never fails the build (just notifies)
-- If a scrape/API fails outright, the build serves the previous build's data (`.cache-fallback/`, restored from the Cloud Build staging bucket) so the page still renders — the alert still fires because `FileCache` records what each page was served and why (`.fetch-outcomes.jsonl`). Every source does this (`FileCache.fallback()` / `commit()`), and a source that only partly loaded (a failed Goodreads shelf, a failed MyAnimeList page, an empty Steam library) counts as failed rather than caching the partial result over the good copy
+- If a scrape/API fails outright, the build serves the previous build's data (`.cache-fallback/`, restored from the Cloud Build staging bucket) so the page still renders — the alert still fires because `FileCache` records what each page was served and why (`.fetch-outcomes.jsonl`). Every source does this (`FileCache.fallback()` / `commit()`), and a source that only partly loaded (a failed MyAnimeList page, an empty Steam library) counts as failed rather than caching the partial result over the good copy
 - Partial sources merge onto that previous data instead of failing: Letterboxd pages 2+ are Cloudflare-blocked from Cloud Build IPs, so blocked builds merge page 1 + the RSS feed onto the last full list (`lastFullScrape` records when all pages last loaded). A partial result with no previous data to merge onto is served but never cached, so it can't overwrite the good copy in the bucket
 - Kaya ascents come from the logged-in `ascentsForUser` query (the public queries are capped at 200 results). If the login fails for any reason, the build falls back to the public queries fetched per grade, and the "Kaya (Logged-in)" check alerts with the reason
 
@@ -350,7 +350,7 @@ If you need to update any API keys:
 Every credential lives in **one** Secret Manager secret, `SITE_SECRETS`: a flat JSON object of `KEY` → value. There are no per-key secrets, and `cloudbuild.yaml` has no `availableSecrets`/`secretEnv`. The shared logic is in `scripts/site-secrets.cjs`.
 
 **How builds use it:**
-- `scripts/refresh-tokens.cjs` reads `SITE_SECRETS` (Node SDK), refreshes MAL/IGDB/PSN/Goodreads, saves every renewed token in **one** write, and writes `.env.refresh` with every credential for the build step to source
+- `scripts/refresh-tokens.cjs` reads `SITE_SECRETS` (Node SDK), refreshes MAL/IGDB/PSN, saves every renewed token in **one** write, and writes `.env.refresh` with every credential for the build step to source
 - The build step then runs `npm run build`, which has no `prebuild` hook (the local secret pull + refresh is `npm run build:fresh`), so the refresh runs exactly once and any `postbuild` hook still runs
 - `scripts/check-api-health.cjs` reads `SITE_SECRETS` itself (Discord credentials, and which integrations have their keys), so alerts still go out if the refresh step failed
 - The project comes from `GOOGLE_CLOUD_PROJECT=$PROJECT_ID` in the build steps' env; locally from `SITE_GCP_PROJECT` or `gcloud config get-value project`
@@ -378,7 +378,7 @@ node scripts/push-secrets.cjs --remove TMDB_READ_TOKEN
 ```
 
 This script:
-- Reads values from `.env` with dotenv, so quoted values with spaces (like `GOODREADS_COOKIE`) work
+- Reads values from `.env` with dotenv, so quoted values with spaces work
 - With no key names, only updates keys `SITE_SECRETS` already has — `.env` also holds local-only values (e.g. the 1-hour `PSN_ACCESS_TOKEN`) that must not be stored. Name a key to add it
 - Writes only keys whose value changed, as a single new version
 - Skips keys that aren't set in `.env`
@@ -388,9 +388,9 @@ This script:
 - Spotify: `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REFRESH_TOKEN`
 - MyAnimeList: `MAL_CLIENT_ID`, `MAL_CLIENT_SECRET`, `MAL_ACCESS_TOKEN`, `MAL_REFRESH_TOKEN`
 - TV Shows: `TMDB_READ_TOKEN`, `TMDB_ACCESS_TOKEN`, `TMDB_ACCOUNT_OBJECT_ID`, `TMDB_TV_LIST_ID`
-- Web Scraping: `LETTERBOXD_USERNAME`, `GOODREADS_USER_ID`, `KAYA_USERNAME`
+- Web Scraping: `LETTERBOXD_USERNAME`, `KAYA_USERNAME`
 - Kaya login: `KAYA_REFRESH_TOKEN` (from Firefox on a Mac; long-lived, not rotated by builds)
-- Goodreads login: `GOODREADS_COOKIE` (whole Cookie header from a signed-in goodreads.com request; a silent renewal is attempted every build, but expect to re-paste it about once a year, or sooner if the login is killed)
+- Books: `HARDCOVER_API_TOKEN`, `HARDCOVER_TOKEN_EXPIRES_AT` (YYYY-MM-DD; when it nears, make a new token at hardcover.app/account/api and push both)
 - Discord Notifications: `DISCORD_BOT_TOKEN`, `DISCORD_USER_ID`
 
 ### Pulling Secrets to Local .env
@@ -403,7 +403,7 @@ node scripts/pull-secrets.cjs
 
 `npm run build:fresh` runs it (then `scripts/refresh-tokens.cjs`, then the build); plain `npm run build` doesn't touch `.env` or rotate any token, so local `.env` edits aren't overwritten. It uses the `gcloud` CLI you're signed in to, and keeps comments and local-only variables in `.env`.
 
-**`SITE_SECRETS` is the single source of truth.** When tokens are auto-refreshed during a build (IGDB, MAL, PSN, Goodreads), they're saved back to `SITE_SECRETS`. Run `npm run build:fresh` (or `node scripts/pull-secrets.cjs`) to pick them up locally.
+**`SITE_SECRETS` is the single source of truth.** When tokens are auto-refreshed during a build (IGDB, MAL, PSN), they're saved back to `SITE_SECRETS`. Run `npm run build:fresh` (or `node scripts/pull-secrets.cjs`) to pick them up locally.
 
 ### Option 2: Read a Single Value
 
@@ -450,7 +450,7 @@ gcloud secrets versions access N --secret=SITE_SECRETS | gcloud secrets versions
 
 **Auto-refresh (try this first):**
 ```bash
-# Refreshes MAL, IGDB, PSN and Goodreads and saves them to SITE_SECRETS
+# Refreshes MAL, IGDB and PSN and saves them to SITE_SECRETS
 node scripts/refresh-tokens.cjs
 ```
 

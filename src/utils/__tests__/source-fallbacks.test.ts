@@ -328,6 +328,8 @@ describe('Letterboxd incremental update', () => {
 
     expect(data!.movies.map(m => m.title).sort()).toEqual(['New Film', 'Old Classic']);
     expect(data!.lastFullScrape).toBe(3);
+    // Alerts on the first such build only
+    expect(data).toMatchObject({ rssOnly: true, switchedToRss: true });
     expect(mockWriteFile).toHaveBeenCalledTimes(1);
   });
 

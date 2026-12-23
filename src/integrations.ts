@@ -76,11 +76,12 @@ export const INTEGRATIONS: Integration[] = [
     setup: 'App at developer.spotify.com/dashboard, then node scripts/get-spotify-token.cjs',
   },
   {
-    id: 'letterboxd',
-    name: 'Letterboxd',
-    requiredEnv: ['LETTERBOXD_USERNAME'],
-    healthChecks: [{ name: 'Letterboxd' }, { name: 'Letterboxd (backup)' }],
-    setup: 'Your username (public profile scraping, no API key)',
+    id: 'tmdbMovies',
+    name: 'TMDB (movies)',
+    requiredEnv: ['TMDB_ACCESS_TOKEN', 'TMDB_ACCOUNT_OBJECT_ID', 'TMDB_MOVIE_LIST_ID'],
+    optionalEnv: ['TMDB_READ_TOKEN'],
+    healthChecks: [{ name: 'TMDB (Movies)' }],
+    setup: 'TMDB_READ_TOKEN from themoviedb.org/settings/api, then node scripts/setup-tmdb.cjs',
   },
   {
     id: 'tmdb',
@@ -145,7 +146,7 @@ export const INTEGRATIONS: Integration[] = [
 export const INTEGRATION_PAGES: IntegrationPage[] = [
   { route: '/books', entrypoint: './src/integration-pages/books.astro', navLabel: 'Books', navAriaLabel: 'Navigate to books page', navGroup: 'media', sources: ['hardcover'] },
   { route: '/music', entrypoint: './src/integration-pages/music.astro', navLabel: 'Music', navAriaLabel: 'Navigate to music page', navGroup: 'media', sources: ['spotify'] },
-  { route: '/movies', entrypoint: './src/integration-pages/movies.astro', navLabel: 'Movies', navAriaLabel: 'Navigate to movies page', navGroup: 'media', sources: ['letterboxd'] },
+  { route: '/movies', entrypoint: './src/integration-pages/movies.astro', navLabel: 'Movies', navAriaLabel: 'Navigate to movies page', navGroup: 'media', sources: ['tmdbMovies'] },
   { route: '/tv', entrypoint: './src/integration-pages/tv.astro', navLabel: 'TV', navAriaLabel: 'Navigate to TV shows page', navGroup: 'media', sources: ['tmdb'] },
   { route: '/anime', entrypoint: './src/integration-pages/anime.astro', navLabel: 'Anime', navAriaLabel: 'Navigate to anime page', navGroup: 'media', sources: ['myanimelist'] },
   { route: '/games', entrypoint: './src/integration-pages/games.astro', navLabel: 'Games', navAriaLabel: 'Navigate to games page', navGroup: 'main', sources: ['steam', 'psn', 'nintendo'] },

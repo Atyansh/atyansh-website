@@ -4,7 +4,7 @@ This guide explains how to set up Discord notifications for API health monitorin
 
 ## Overview
 
-The API health monitoring system runs 14 integration checks after each build and sends Discord notifications if any fail:
+The API health monitoring system runs 13 integration checks after each build and sends Discord notifications if any fail:
 
 Only **enabled** integrations are checked: an entry is skipped (listed as
 "Skipped" in the report, never alerted) when its integration is switched off
@@ -22,14 +22,13 @@ report without sending a DM (the preview build uses it).
 3. Steam (API key)
 4. PlayStation Network (refresh token, ~10 days; NPSSO only used to bootstrap)
 5. IGDB (access token for game covers)
-6. TMDB (long-lived access token)
+6. TMDB (long-lived access token) — two checks, "TMDB (Movies)" and "TMDB (TV Shows)": each needs a non-empty list with posters on at least half its entries
 7. Kaya login (`KAYA_REFRESH_TOKEN`, from Firefox on a Mac) — alerts when the logged-in ascents query fails and the build fell back to the capped public queries. The alert shows the failure reason with tokens redacted. Skipped when there's no fresh Kaya data at all ("Kaya climbing stats" already alerts then).
 8. Hardcover (`HARDCOVER_API_TOKEN`) — books, read from Hardcover's GraphQL API. Two checks: "Hardcover" (the fetch failed; HTTP 401 in the reason means the token expired or was revoked, and the site keeps the last good books) and "Hardcover (token expiry)", which alerts in the last 30 days before the date in `HARDCOVER_TOKEN_EXPIRES_AT`. Without that date there's no early warning, only the first check.
 9. Nintendo Switch (`NINTENDO_SESSION_TOKEN`, a Nintendo Account session token valid ~2 years) — play history read from Nintendo's app API. Two checks: "Nintendo Switch" (the fetch failed; "Nintendo sign-in was rejected" in the log means the login expired or was revoked, and the site keeps the last good games) and "Nintendo (login expiry)", which reads the token's expiry and alerts only in the last 30 days before it.
 
-**Web scraping / public APIs (no credentials):**
-10. Letterboxd (username-based; pages Cloudflare blocks, page 1 included, are covered by merging the RSS feed onto the previous list). The merge never picks up rating changes or removals on older films; `lastFullScrape` in the cache records when every page last loaded (every build tries the full list first, so this catches up by itself when Letterboxd lets one through). Two checks: "Letterboxd" (nothing usable loaded) and "Letterboxd (backup)", which alerts once when builds start relying on the RSS feed alone, not on every build after that
-11. Kaya climbing stats (grade pyramid + send videos)
+**Public APIs (no credentials):**
+10. Kaya climbing stats (grade pyramid + send videos)
 
 ## How It Works
 
@@ -148,7 +147,7 @@ You'll receive a Discord DM with an embed containing:
 - **Health Score:** e.g., "6/8 APIs (75%)"
 - **Manual Intervention Required:** APIs that need you to manually update credentials
 - **Self-Healing Failed:** APIs that normally auto-refresh but failed
-- **Web Scraping Failed:** Scraping-based integrations that broke
+- **Fetch failed:** public APIs without a key (Kaya) that broke
 - **Healthy APIs:** List of APIs that are working fine
 
 Each failed API gets its own field (Discord caps fields at 1024 characters, 25 fields and 6000 characters per embed; anything that doesn't fit is summarised as "…and N more"). If Discord still rejects the embed, the alert is resent as a plain-text message.

@@ -1,7 +1,6 @@
-# Build the custom Cloud Build image with Chrome dependencies pre-installed.
+# Build the custom Cloud Build image.
 # Run: gcloud builds submit --config=cloudbuild-image.yaml .
-# Rebuild when: a Node security release ships, Chrome deps change, or
-# Puppeteer upgrades.
+# Rebuild when a Node security release ships.
 #
 # Two tags: :22 moves to the newest build; :22-YYYY-MM-DD never changes and
 # is what cloudbuild.yaml pins, so a rebuilt image can't silently change the

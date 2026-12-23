@@ -24,7 +24,7 @@
 5. ✅ Stored every credential in Google Secret Manager — since October 2026 as one JSON secret, `SITE_SECRETS` (see [Secrets](#secrets-site_secrets))
 6. ✅ Granted IAM permissions to Cloud Build service accounts
 7. ✅ Hosting on Firebase Hosting since 2026-07-31 (the old `gs://atyansh.com` bucket and load balancer were removed)
-8. ✅ Updated Cloud Build to use custom Docker image (`gcr.io/$PROJECT_ID/node-puppeteer:22`) with Chrome dependencies pre-installed
+8. ✅ Updated Cloud Build to use custom Docker image (`gcr.io/$PROJECT_ID/node-puppeteer:22`)
 9. ✅ Granted Secret Manager access to Compute Engine service account
 10. ✅ Successfully deployed site via Cloud Build
 11. ✅ Configured API health monitoring with Discord notifications
@@ -84,12 +84,10 @@ The bucket uses uniform bucket-level access, so object access must come from buc
 
 ### Custom Docker Image
 
-Cloud Build uses a custom Docker image (`gcr.io/$PROJECT_ID/node-puppeteer`) based on an exact Node.js 22 release (Debian bookworm) with Chrome/Puppeteer dependencies pre-installed. This eliminates the need to `apt-get install` ~25 packages on every build.
+Cloud Build uses a custom Docker image (`gcr.io/$PROJECT_ID/node-puppeteer`) based on an exact Node.js 22 release (Debian bookworm) with Chrome's shared libraries pre-installed. The libraries (and the image's name) are left over from the Puppeteer scrapers; the last one, Letterboxd, was removed in December 2026. They do no harm, and can be dropped from `Dockerfile.cloudbuild` at the next rebuild.
 
 **When to rebuild the image:**
 - Node.js security releases (newest v22: https://nodejs.org/dist/index.json) and major bumps
-- Puppeteer upgrades that require new system dependencies
-- Chrome dependency changes
 
 **How to rebuild:** bump the Node version in `Dockerfile.cloudbuild` and `_DATE` in `cloudbuild-image.yaml`, then
 ```bash
@@ -248,7 +246,7 @@ health check.
 
 Steps run in `gcr.io/$PROJECT_ID/node-puppeteer` (the build's own project), built from
 `Dockerfile.cloudbuild` (Node pinned to an exact v22 release + Chrome's
-shared libraries). `cloudbuild-image.yaml` tags each build twice: `:22`
+shared libraries, no longer needed). `cloudbuild-image.yaml` tags each build twice: `:22`
 (moving) and `:22-YYYY-MM-DD` (immutable). `cloudbuild.yaml` pins the dated
 tag, so to roll the image forward: bump the Node version / `_DATE`, run
 `gcloud builds submit --config=cloudbuild-image.yaml .`, and only then
@@ -300,7 +298,7 @@ The build automatically monitors every **enabled** API integration and sends Dis
 **Monitored APIs:**
 - With API keys (self-healing): Spotify, MyAnimeList, IGDB
 - With API keys (manual renewal): Steam, PSN, TMDB, Kaya login (`KAYA_REFRESH_TOKEN`), Hardcover (`HARDCOVER_API_TOKEN`; expires on the date chosen when it was made, recorded in `HARDCOVER_TOKEN_EXPIRES_AT`)
-- Web scraping/public APIs: Letterboxd, Kaya (climbing)
+- Public API, no key: Kaya (climbing)
 - Nintendo Switch: your Nintendo Account's play history (`NINTENDO_SESSION_TOKEN`, see README)
 
 **How it works:**
@@ -310,13 +308,13 @@ The build automatically monitors every **enabled** API integration and sends Dis
 - Sends a Discord DM via bot if any API fails
 - Never fails the build (just notifies)
 - If a scrape/API fails outright, the build serves the previous build's data (`.cache-fallback/`, restored from the Cloud Build staging bucket) so the page still renders — the alert still fires because `FileCache` records what each page was served and why (`.fetch-outcomes.jsonl`). Every source does this (`FileCache.fallback()` / `commit()`), and a source that only partly loaded (a failed MyAnimeList page, an empty Steam library) counts as failed rather than caching the partial result over the good copy
-- Partial sources merge onto that previous data instead of failing: Letterboxd pages 2+ are Cloudflare-blocked from Cloud Build IPs, so blocked builds merge page 1 + the RSS feed onto the last full list (`lastFullScrape` records when all pages last loaded). A partial result with no previous data to merge onto is served but never cached, so it can't overwrite the good copy in the bucket
+- A partial result with no previous data to fall back on is served but never cached, so it can't overwrite the good copy in the bucket
 - Kaya ascents come from the logged-in `ascentsForUser` query (the public queries are capped at 200 results). If the login fails for any reason, the build falls back to the public queries fetched per grade, and the "Kaya (Logged-in)" check alerts with the reason
 
 **Discord notifications are sent when:**
 - API credentials are missing or expired
 - Cache files are stale (API fetch failed but old cache exists)
-- Web scraping failed
+- A public API failed
 - Cache data is empty or invalid
 
 See `API_HEALTH_MONITORING.md` for detailed setup instructions.
@@ -387,8 +385,8 @@ This script:
 - Gaming: `STEAM_API_KEY`, `STEAM_ID`, `PSN_NPSSO`, `PSN_REFRESH_TOKEN`, `PSN_REFRESH_TOKEN_EXPIRES_AT`, `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`, `IGDB_ACCESS_TOKEN`, `NINTENDO_SESSION_TOKEN`
 - Spotify: `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REFRESH_TOKEN`
 - MyAnimeList: `MAL_CLIENT_ID`, `MAL_CLIENT_SECRET`, `MAL_ACCESS_TOKEN`, `MAL_REFRESH_TOKEN`
-- TV Shows: `TMDB_READ_TOKEN`, `TMDB_ACCESS_TOKEN`, `TMDB_ACCOUNT_OBJECT_ID`, `TMDB_TV_LIST_ID`
-- Web Scraping: `LETTERBOXD_USERNAME`, `KAYA_USERNAME`
+- Movies and TV shows: `TMDB_READ_TOKEN`, `TMDB_ACCESS_TOKEN`, `TMDB_ACCOUNT_OBJECT_ID`, `TMDB_MOVIE_LIST_ID`, `TMDB_TV_LIST_ID`
+- Kaya account: `KAYA_USERNAME`
 - Kaya login: `KAYA_REFRESH_TOKEN` (from Firefox on a Mac; long-lived, not rotated by builds)
 - Books: `HARDCOVER_API_TOKEN`, `HARDCOVER_TOKEN_EXPIRES_AT` (YYYY-MM-DD; when it nears, make a new token at hardcover.app/account/api and push both)
 - Discord Notifications: `DISCORD_BOT_TOKEN`, `DISCORD_USER_ID`
@@ -436,8 +434,7 @@ gcloud secrets versions access N --secret=SITE_SECRETS | gcloud secrets versions
 
 ### Build Times Out
 - Increase timeout in `cloudbuild.yaml` (currently 1800s = 30 min)
-- Letterboxd scraping reuses a single Puppeteer browser instance across all pages, and poster URL validation runs in parallel (concurrency of 10), which significantly reduces build time
-- The custom Docker image eliminates ~30-60 seconds of Chrome dependency installation
+- No source needs a browser, so `npm ci` downloads no Chrome
 
 ### API Rate Limits
 - **IGDB API (Game Covers)**: All IGDB API calls are serialized (one at a time) with automatic rate limiting to stay under the 4 req/s limit. Retry logic with exponential backoff handles any transient 429 errors. Most game covers are cached (7-day TTL per entry), so repeat builds make minimal API calls.
@@ -466,7 +463,7 @@ gcloud builds submit --config cloudbuild.yaml .
 **Manual renewal (fallback if auto-refresh fails):**
 - **Spotify**: Re-run `scripts/get-spotify-token.cjs`, update `.env`, then `node scripts/push-secrets.cjs SPOTIFY_REFRESH_TOKEN`
 - **MyAnimeList**: Re-run `scripts/get-mal-token.cjs`, update `.env`, then `node scripts/push-secrets.cjs MAL_ACCESS_TOKEN MAL_REFRESH_TOKEN`
-- **TMDB**: The v4 access token is long-lived and shouldn't expire. If revoked, re-run `node scripts/setup-tmdb.cjs`, then `node scripts/push-secrets.cjs TMDB_ACCESS_TOKEN TMDB_ACCOUNT_OBJECT_ID TMDB_TV_LIST_ID`
+- **TMDB**: The v4 access token is long-lived and shouldn't expire. If revoked, re-run `node scripts/setup-tmdb.cjs`, then `node scripts/push-secrets.cjs TMDB_ACCESS_TOKEN TMDB_ACCOUNT_OBJECT_ID TMDB_MOVIE_LIST_ID TMDB_TV_LIST_ID`
 - **PSN**: Uses a refresh token (~10d) bootstrapped from the NPSSO. Only bootstrap when the refresh token expires or is revoked. To bootstrap: log out + log back in at playstation.com, visit https://ca.account.sony.com/api/v1/ssocookie to get a fresh NPSSO, update `.env`, then `node scripts/push-secrets.cjs PSN_NPSSO` — the next build will exchange it for a refresh token
 - **IGDB**: Regenerate access token (expires every ~61 days), update `.env`, then `node scripts/push-secrets.cjs IGDB_ACCESS_TOKEN`
 
@@ -521,7 +518,7 @@ The site is served by Firebase Hosting (Blaze plan) — its global CDN terminate
 
 - `cloudbuild.yaml` - Cloud Build configuration with health monitoring
 - `cloudbuild-image.yaml` - Build config for the custom Docker image
-- `Dockerfile.cloudbuild` - Custom Docker image with Chrome dependencies
+- `Dockerfile.cloudbuild` - Custom Docker image (Node 22)
 - `scripts/site-secrets.cjs` - Read/write the single `SITE_SECRETS` secret (merge, validation, version pruning)
 - `scripts/push-secrets.cjs` - Push values from .env into `SITE_SECRETS`
 - `scripts/pull-secrets.cjs` - Sync `SITE_SECRETS` to .env (run by `npm run build:fresh`)

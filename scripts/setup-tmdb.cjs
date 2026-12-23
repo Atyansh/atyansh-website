@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 
 /**
- * TMDB TV Setup
+ * TMDB Setup
  *
- * One-time setup for tracking TV shows on TMDB:
+ * One-time setup for tracking movies and TV shows on TMDB:
  *   1. Authorizes your TMDB account (v4 user access token — never expires)
- *   2. Creates a public "TV Shows I've Watched" list on your TMDB account
+ *   2. Creates public "Movies I've Watched" and "TV Shows I've Watched" lists
+ *      on your TMDB account (existing ones are reused)
  *
- * Add shows to the list / rate them on themoviedb.org (or the TMDB app) and
- * the site picks them up on the next build. No token refresh needed.
+ * Rate movies, and add shows to their list / rate them, on themoviedb.org (or
+ * the TMDB app) and the site picks them up on the next build. No token
+ * refresh needed.
  *
  * Prerequisites:
  *   TMDB_READ_TOKEN in .env — the "API Read Access Token" from
@@ -34,7 +36,10 @@ validateEnvVars(['TMDB_READ_TOKEN'],
 
 const READ_TOKEN = process.env.TMDB_READ_TOKEN;
 const V4 = 'https://api.themoviedb.org/4';
-const LIST_NAME = "TV Shows I've Watched";
+const LISTS = {
+  movies: { name: "Movies I've Watched", what: 'Movies', path: '/movies' },
+  tv: { name: "TV Shows I've Watched", what: 'TV shows', path: '/tv' },
+};
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -97,16 +102,16 @@ async function authorize() {
 }
 
 /**
- * Find the watched-shows list on the account, or create it (public, so the
+ * Find a watched list on the account, or create it (public, so the
  * build could even read it unauthenticated).
  */
-async function findOrCreateList(accessToken, accountId) {
+async function findOrCreateList(accessToken, accountId, { name, what, path }) {
   let page = 1, totalPages = 1;
   while (page <= totalPages) {
     const data = await api(`${V4}/account/${accountId}/lists?page=${page}`, { bearer: accessToken });
-    const existing = (data.results || []).find(l => l.name === LIST_NAME);
+    const existing = (data.results || []).find(l => l.name === name);
     if (existing) {
-      console.log(`✓ Found existing list "${LIST_NAME}" (id ${existing.id})`);
+      console.log(`✓ Found existing list "${name}" (id ${existing.id})`);
       return existing.id;
     }
     totalPages = data.total_pages || 1;
@@ -116,31 +121,33 @@ async function findOrCreateList(accessToken, accountId) {
   const created = await api(`${V4}/list`, {
     method: 'POST', bearer: accessToken,
     body: {
-      name: LIST_NAME,
+      name,
       iso_639_1: 'en',
       public: true,
-      description: `TV shows I have watched (displayed on ${siteHost()}/tv)`,
+      description: `${what} I have watched (displayed on ${siteHost()}${path})`,
     },
   });
-  console.log(`✓ Created list "${LIST_NAME}" (id ${created.id})`);
+  console.log(`✓ Created list "${name}" (id ${created.id})`);
   return created.id;
 }
 
 async function main() {
-  console.log('\n📺 TMDB TV Setup\n');
+  console.log('\n🎬 TMDB Setup\n');
 
   const { accessToken, accountId } = await authorize();
-  const listId = await findOrCreateList(accessToken, accountId);
-  console.log(`  View the list: https://www.themoviedb.org/list/${listId}`);
+  const movieListId = await findOrCreateList(accessToken, accountId, LISTS.movies);
+  const tvListId = await findOrCreateList(accessToken, accountId, LISTS.tv);
+  for (const id of [movieListId, tvListId]) console.log(`  View: https://www.themoviedb.org/list/${id}`);
 
   printTokenSuccess([
     `TMDB_READ_TOKEN=${READ_TOKEN}`,
     `TMDB_ACCESS_TOKEN=${accessToken}`,
     `TMDB_ACCOUNT_OBJECT_ID=${accountId}`,
-    `TMDB_TV_LIST_ID=${listId}`,
+    `TMDB_MOVIE_LIST_ID=${movieListId}`,
+    `TMDB_TV_LIST_ID=${tvListId}`,
   ]);
   console.log('Then sync to Secret Manager:');
-  console.log('  node scripts/push-secrets.cjs TMDB_ACCESS_TOKEN TMDB_ACCOUNT_OBJECT_ID TMDB_TV_LIST_ID\n');
+  console.log('  node scripts/push-secrets.cjs TMDB_ACCESS_TOKEN TMDB_ACCOUNT_OBJECT_ID TMDB_MOVIE_LIST_ID TMDB_TV_LIST_ID\n');
 }
 
 main().catch(error => {

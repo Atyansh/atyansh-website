@@ -45,8 +45,7 @@ describe('checkFn on fixture data', () => {
     ['Steam', { games: [{}] }, { games: [] }],
     ['PlayStation Network', { games: [{}] }, {}],
     ['IGDB (Game Covers)', { 'steam:x': { url: 'u', timestamp: 1 } }, { 'steam:x': { url: '', timestamp: 1 } }],
-    ['Letterboxd', { movies: [{}] }, { movies: [] }],
-    ['Letterboxd (backup)', { movies: [{}], rssOnly: true, switchedToRss: false }, { movies: [{}], rssOnly: true, switchedToRss: true }],
+    ['TMDB (Movies)', { movies: [{ posterImage: 'p' }, { posterImage: '' }] }, { movies: [{ posterImage: '' }] }],
     ['Hardcover', { books: [{}] }, { books: [] }],
     ['Hardcover (token expiry)', { books: [{}], tokenExpiresAt: new Date(Date.now() + 200 * DAY).toISOString() }, { books: [{}], tokenExpiresAt: new Date(Date.now() + 10 * DAY).toISOString() }],
     ['Nintendo Switch', { games: [{}] }, { games: [] }],
@@ -198,7 +197,7 @@ describe('buildDiscordPayload', () => {
     const results = {
       healthy: [{ name: 'Steam' }],
       failed: [
-        { name: 'Letterboxd', reason: 'r1', renewal: 'f1', requiresApiKey: false },
+        { name: 'Kaya (Climbing)', reason: 'r1', renewal: 'f1', requiresApiKey: false },
         { name: 'TMDB (TV Shows)', reason: 'r2', renewal: 'f2', requiresApiKey: true, selfHealing: false },
       ],
       timestamp: new Date().toISOString(),
@@ -206,7 +205,7 @@ describe('buildDiscordPayload', () => {
     const { embeds: [embed] } = buildDiscordPayload(results);
     expect(embed.fields.map((f: any) => f.name)).toEqual([
       '🚨 Action required: TMDB (TV Shows)',
-      '❌ Scraping failed: Letterboxd',
+      '❌ Fetch failed: Kaya (Climbing)',
       '✅ Healthy APIs',
     ]);
     expect(embed.fields[0].value).toBe('r2\nFix: f2');
@@ -321,14 +320,14 @@ describe('selectAPIs (disabled integrations are skipped, not alerted)', () => {
   });
 
   it('checks only the enabled integration', () => {
-    const { active } = selectAPIs(APIs, { env: { LETTERBOXD_USERNAME: 'someone' }, modules: modules() });
-    expect(names(active)).toEqual(['Letterboxd', 'Letterboxd (backup)']);
+    const { active } = selectAPIs(APIs, { env: { KAYA_USERNAME: 'someone' }, modules: modules() });
+    expect(names(active)).toEqual(['Kaya (Climbing)']);
   });
 
   it('skips an integration toggled off even when its keys are set', () => {
-    const env = { LETTERBOXD_USERNAME: 'someone', STEAM_API_KEY: 'k', STEAM_ID: '1' };
+    const env = { KAYA_USERNAME: 'someone', STEAM_API_KEY: 'k', STEAM_ID: '1' };
     const { active, skipped } = selectAPIs(APIs, { env, modules: modules({ ...allOn, steam: false }) });
-    expect(names(active)).toEqual(['Letterboxd', 'Letterboxd (backup)']);
+    expect(names(active)).toEqual(['Kaya (Climbing)']);
     expect(skipped.map((s: any) => s.name)).toContain('Steam');
   });
 
@@ -359,11 +358,11 @@ describe('selectAPIs (disabled integrations are skipped, not alerted)', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'health-'));
     vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
-      const { active } = selectAPIs(APIs, { env: { LETTERBOXD_USERNAME: 'someone' }, modules: modules() });
-      writeFileSync(path.join(dir, 'letterboxd-data.json'), JSON.stringify({ movies: [{}], timestamp: Date.now() }));
+      const { active } = selectAPIs(APIs, { env: { KAYA_USERNAME: 'someone' }, modules: modules() });
+      writeFileSync(path.join(dir, 'kaya-data.json'), JSON.stringify({ pyramid: [{}], ascentsWithVideos: [{}], timestamp: Date.now() }));
       const results = await checkAPIHealth(dir, active);
       expect(results.failed).toEqual([]);
-      expect(names(results.healthy)).toEqual(['Letterboxd', 'Letterboxd (backup)']);
+      expect(names(results.healthy)).toEqual(['Kaya (Climbing)']);
     } finally {
       rmSync(dir, { recursive: true, force: true });
       vi.restoreAllMocks();

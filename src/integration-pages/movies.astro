@@ -5,32 +5,27 @@ import MoviesFilter from '../components/MoviesFilter';
 import StatGrid from '../components/StatGrid.astro';
 import LoadError from '../components/LoadError.astro';
 import { formatCalendarDate, maybeDate } from '../components/formatDate';
-import { getLetterboxdData } from '../utils/letterboxd';
+import { getTmdbMovieData } from '../utils/tmdb';
 
-// Fetch Letterboxd data at build time
-const letterboxdData = await getLetterboxdData();
+// Fetch movies from TMDB at build time
+const movieData = await getTmdbMovieData();
 
-// Use Letterboxd data if available
+// Map movies to the format expected by the UI
 type Detail = { label: string; value: string };
 const details = (...rows: Array<[string, string | number | undefined | false]>): Detail[] =>
   rows.filter(([, v]) => v !== undefined && v !== false && v !== '').map(([label, value]) => ({ label, value: String(value) }));
 
-// Card details formatted at build time (Letterboxd diary dates are calendar dates)
-const movies = (letterboxdData?.movies ?? []).map(movie => ({
+// Card details formatted at build time (release and watch dates are calendar dates)
+const movies = (movieData?.movies ?? []).map(movie => ({
     data: {
       title: movie.title,
       year: movie.year,
       releaseDate: movie.releaseDate,
-      director: movie.director,
       posterImage: movie.posterImage,
       rating: movie.rating,
-      rewatch: movie.rewatch,
       details: details(
-        ['Director', movie.director],
-        // the card subtitle is the director, or the year when there's no director
-        ['Year', movie.director ? movie.year : undefined],
+        ['Released', maybeDate(movie.releaseDate) && formatCalendarDate(movie.releaseDate!, { year: 'numeric', month: 'short', day: 'numeric' })],
         ['Watched', maybeDate(movie.watchedDate) && formatCalendarDate(movie.watchedDate!, { year: 'numeric', month: 'short', day: 'numeric' })],
-        ['Rewatch', movie.rewatch && 'Yes'],
         ['Rating', movie.rating ? `${movie.rating}/5` : undefined],
       ),
     }
@@ -59,14 +54,12 @@ const movies = (letterboxdData?.movies ?? []).map(movie => ({
           </span>
         </div>
 
-        {/* Only the fields the filter grid uses go into the island's props */}
-        <MoviesFilter client:load movies={movies.map(({ data: { rewatch, ...data } }) => ({ data }))} />
+        <MoviesFilter client:load movies={movies} />
 
         <StatGrid title="Viewing Stats" stats={[
           { value: movies.length, label: 'Total Films' },
           { value: movies.filter(m => m.data.rating && m.data.rating > 0).length, label: 'Rated' },
           { value: movies.filter(m => m.data.rating === 5).length, label: '5-Star Films' },
-          { value: movies.filter(m => m.data.rewatch).length, label: 'Rewatches' },
         ]} />
       </section>
     )}
@@ -74,5 +67,10 @@ const movies = (letterboxdData?.movies ?? []).map(movie => ({
     {movies.length === 0 && (
       <LoadError thing="movie" />
     )}
+
+    {/* Attribution (required by TMDB API terms) */}
+    <div class="text-center mt-8 text-sm" style="color: var(--text-secondary);">
+      Data from TMDB. This website uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.
+    </div>
   </div>
 </BaseLayout>

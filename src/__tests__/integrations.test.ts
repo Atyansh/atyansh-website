@@ -46,8 +46,8 @@ describe('enabledIntegrations', () => {
   });
 
   it('turns an integration off with its toggle even when its keys are set', () => {
-    expect(enabledIntegrations(fullEnv, { ...allOn, letterboxd: false }).has('letterboxd')).toBe(false);
-    expect(enabledPages(fullEnv, { ...allOn, letterboxd: false }).map(p => p.route)).not.toContain('/movies');
+    expect(enabledIntegrations(fullEnv, { ...allOn, tmdbMovies: false }).has('tmdbMovies')).toBe(false);
+    expect(enabledPages(fullEnv, { ...allOn, tmdbMovies: false }).map(p => p.route)).not.toContain('/movies');
   });
 
   it('enables IGDB only alongside a games platform', () => {
@@ -60,8 +60,8 @@ describe('enabledIntegrations', () => {
     expect(enabledPages({ NINTENDO_SESSION_TOKEN: 't' }, allOn).map(p => p.route)).toEqual(['/games']);
   });
 
-  it('with only Letterboxd, generates only /movies', () => {
-    expect(enabledPages({ LETTERBOXD_USERNAME: 'someone' }, allOn).map(p => p.route)).toEqual(['/movies']);
+  it('with TMDB and only a movie list, generates only /movies', () => {
+    expect(enabledPages({ TMDB_ACCESS_TOKEN: 't', TMDB_ACCOUNT_OBJECT_ID: 'a', TMDB_MOVIE_LIST_ID: '8' }, allOn).map(p => p.route)).toEqual(['/movies']);
   });
 
   it('envSatisfies treats an empty requirement list as met', () => {

@@ -121,23 +121,6 @@ const APIs = [
     selfHealing: true, // Uses client credentials to auto-refresh and persist to Secret Manager
   },
   {
-    name: 'Letterboxd',
-    cacheFile: 'letterboxd-data.json',
-    checkFn: (data) => data.movies && data.movies.length > 0,
-    renewal: 'Check LETTERBOXD_USERNAME in SITE_SECRETS (web scraping)',
-    requiresApiKey: false,
-  },
-  {
-    // One alert when builds start relying on the RSS feed alone, not one a day
-    name: 'Letterboxd (backup)',
-    cacheFile: 'letterboxd-data.json',
-    onlyWhenFresh: true,
-    checkFn: (data) => !data.switchedToRss,
-    failReason: () => 'Letterboxd is blocking the build, so the movies page now updates from its RSS feed. Films you log still appear with their rating, watch date and poster. Films marked watched without a log, and rating changes or removals on older films, wait until Letterboxd lets a build through. Sent once, when this starts',
-    renewal: 'Nothing to do: every build tries the full list first and catches up by itself when it loads',
-    requiresApiKey: false,
-  },
-  {
     name: 'Hardcover',
     cacheFile: 'hardcover-data.json',
     checkFn: (data) => data.books && data.books.length > 0,
@@ -197,6 +180,18 @@ const APIs = [
     checkFn: (data) => !data.authError,
     failReason: (data) => `Logged-in fetch failed, fell back to public queries: ${data.authError}`,
     renewal: 'In Firefox on a Mac, sign in at kaya-app.kayaclimb.com, run copy(localStorage.getItem("refresh_token")) in the console, set KAYA_REFRESH_TOKEN in .env, then node scripts/push-secrets.cjs KAYA_REFRESH_TOKEN',
+    requiresApiKey: true,
+    selfHealing: false,
+  },
+  {
+    name: 'TMDB (Movies)',
+    cacheFile: 'tmdb-movie-data.json',
+    checkFn: (data) => {
+      if (!data.movies || data.movies.length === 0) return false;
+      // At least 50% should have posters if TMDB is healthy
+      return data.movies.filter(m => m.posterImage).length >= data.movies.length * 0.5;
+    },
+    renewal: 'Token is long-lived; if revoked, re-run node scripts/setup-tmdb.cjs and sync TMDB_ACCESS_TOKEN',
     requiresApiKey: true,
     selfHealing: false,
   },
@@ -326,7 +321,7 @@ async function checkAPIHealth(cacheDir = CACHE_DIR, apis = APIs, outcomes = new 
         }
         const reason = api.requiresApiKey
           ? 'Cache file not found - API credentials may be missing or expired'
-          : 'Cache file not found - web scraping may have failed';
+          : 'Cache file not found - the fetch may have failed';
 
         results.failed.push({
           name: api.name,
@@ -424,7 +419,7 @@ function generateReport(results) {
     // Separate failures by urgency
     const manualInterventionNeeded = results.failed.filter(f => f.requiresApiKey && !f.selfHealing);
     const selfHealingFailed = results.failed.filter(f => f.requiresApiKey && f.selfHealing);
-    const scrapingFailures = results.failed.filter(f => !f.requiresApiKey);
+    const publicFailures = results.failed.filter(f => !f.requiresApiKey);
 
     if (manualInterventionNeeded.length > 0) {
       report += '🚨 ACTION REQUIRED (Manual Intervention):\n';
@@ -448,10 +443,10 @@ function generateReport(results) {
       report += '\n';
     }
 
-    if (scrapingFailures.length > 0) {
-      report += '❌ FAILED APIs (Web Scraping):\n';
+    if (publicFailures.length > 0) {
+      report += '❌ FAILED APIs (public, no key):\n';
       report += '───────────────────────────────────────────────\n';
-      scrapingFailures.forEach((api) => {
+      publicFailures.forEach((api) => {
         report += `\n• ${api.name}\n`;
         report += `  Reason: ${api.reason}\n`;
         report += `  Fix: ${api.renewal}\n`;
@@ -468,7 +463,7 @@ function generateReport(results) {
     report += '✅ HEALTHY APIs:\n';
     report += '───────────────────────────────────────────────\n';
     results.healthy.forEach((api) => {
-      let type = api.requiresApiKey ? 'API' : 'Scraping';
+      let type = api.requiresApiKey ? 'API' : 'Public API';
       if (api.selfHealing) type += ', Auto-refresh';
       report += `\n• ${api.name} (${type})\n`;
       report += `  Last updated: ${new Date(api.lastUpdated).toLocaleString('en-US')}\n`;
@@ -513,11 +508,11 @@ function readBuildFailures(dir = BUILD_FAILURES_DIR) {
 function orderedFailures(results) {
   const manual = results.failed.filter(f => f.requiresApiKey && !f.selfHealing);
   const selfHealing = results.failed.filter(f => f.requiresApiKey && f.selfHealing);
-  const scraping = results.failed.filter(f => !f.requiresApiKey);
+  const publicApis = results.failed.filter(f => !f.requiresApiKey);
   return [
     ...manual.map(api => ({ api, label: '🚨 Action required' })),
     ...selfHealing.map(api => ({ api, label: '⚠️ Self-healing failed' })),
-    ...scraping.map(api => ({ api, label: '❌ Scraping failed' })),
+    ...publicApis.map(api => ({ api, label: '❌ Fetch failed' })),
   ];
 }
 

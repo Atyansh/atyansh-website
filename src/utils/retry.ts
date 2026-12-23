@@ -1,4 +1,4 @@
-// Retry utility for handling transient failures in scrapers
+// Retry utility for handling transient network and API failures
 // Provides exponential backoff retry logic that distinguishes between transient and permanent failures
 
 import { createLogger } from './logger';
@@ -48,21 +48,6 @@ export function isTransientError(error: unknown): boolean {
   const timeoutErrors = [
     'timeout',
     'timed out',
-    'navigation timeout',
-    'waiting for selector',
-    'waiting for function',
-    'protocol error',
-  ];
-
-  // Browser/Puppeteer errors that are transient
-  const browserErrors = [
-    'browser disconnected',
-    'target closed',
-    'session closed',
-    'page crashed',
-    'browser crashed',
-    'context destroyed',
-    'execution context was destroyed',
   ];
 
   // Server errors (5xx) are transient
@@ -87,7 +72,7 @@ export function isTransientError(error: unknown): boolean {
   }
 
   // Check if error matches any transient pattern
-  const allTransientPatterns = [...networkErrors, ...timeoutErrors, ...browserErrors, ...serverErrors];
+  const allTransientPatterns = [...networkErrors, ...timeoutErrors, ...serverErrors];
 
   for (const pattern of allTransientPatterns) {
     if (errorMessage.includes(pattern) || errorName.includes(pattern)) {

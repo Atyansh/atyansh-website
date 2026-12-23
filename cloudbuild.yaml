@@ -8,7 +8,7 @@
 # why bash's own variables are written $$VAR.
 steps:
   # Install dependencies
-  # Uses custom image with Chrome deps pre-installed (see Dockerfile.cloudbuild).
+  # Uses custom image (see Dockerfile.cloudbuild).
   # Pinned to an immutable dated tag (cloudbuild-image.yaml builds it); bump
   # the date here only after the new image has been pushed.
   - name: 'gcr.io/$PROJECT_ID/node-puppeteer:22-2026-10-31'

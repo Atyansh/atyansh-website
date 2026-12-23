@@ -454,12 +454,12 @@ export async function getKayaData(): Promise<KayaData | null> {
     const profile = KAYA_USERNAME ? await getProfile(KAYA_USERNAME) : null;
     if (!profile) {
       log.error(KAYA_USERNAME ? 'Failed to get Kaya profile' : 'KAYA_USERNAME is not configured');
-      return cache.fallback('Kaya');
+      return cache.fallback('Kaya', KAYA_USERNAME ? 'Could not load the Kaya profile' : 'KAYA_USERNAME is not set');
     }
 
     if (profile.is_private) {
       log.error('Kaya profile is private');
-      return cache.fallback('Kaya');
+      return cache.fallback('Kaya', 'The Kaya profile is private');
     }
 
     log.info(`Found Kaya user: ${profile.fname} (ID: ${profile.id})`);
@@ -483,7 +483,7 @@ export async function getKayaData(): Promise<KayaData | null> {
     }
 
     let ascents = fetched.ascents;
-    let persist = true;
+    let incomplete: string | undefined;
     if (!fetched.complete) {
       const previous = await cache.getStale();
       ascents = mergeAscents(fetched.ascents, previous?.ascents ?? []);
@@ -492,8 +492,7 @@ export async function getKayaData(): Promise<KayaData | null> {
         // Caching this would overwrite the last full list in the build-cache
         // bucket with a truncated one. Serve it, but skip the cache so the
         // good copy survives and the health check flags the missing file.
-        log.error('No previous Kaya data to merge onto — serving recent ascents only, not caching');
-        persist = false;
+        incomplete = 'Only recent ascents loaded and there is no earlier list to merge onto';
       }
     }
 
@@ -533,17 +532,12 @@ export async function getKayaData(): Promise<KayaData | null> {
       timestamp: Date.now()
     };
 
-    if (persist) {
-      await cache.setIfPlausible('Kaya', data, d => d.ascents.length);
-    }
-
     log.info(`Fetched Kaya data: ${totalSends} sends, ${ascentsWithVideos.length} videos, max grade ${maxGrade}`);
 
-    return data;
+    return cache.commit('Kaya', data, d => d.ascents.length, { incomplete });
   } catch (error) {
     log.error('Error fetching Kaya data:', error);
-    // Serve last-known-good data rather than a page without videos. No fresh
-    // cache file is written, so the post-build health check still alerts.
-    return cache.fallback('Kaya');
+    // Serve last-known-good data rather than a page without videos
+    return cache.fallback('Kaya', redactTokens((error as Error).message));
   }
 }

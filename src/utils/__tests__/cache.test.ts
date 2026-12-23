@@ -4,12 +4,14 @@ import { vi, describe, it, expect, beforeEach } from 'vitest';
 const mockReadFile = vi.fn();
 const mockWriteFile = vi.fn();
 const mockMkdir = vi.fn();
+const mockAppendFile = vi.fn();
 
 vi.mock('fs', () => ({
   promises: {
     readFile: (...args: any[]) => mockReadFile(...args),
     writeFile: (...args: any[]) => mockWriteFile(...args),
     mkdir: (...args: any[]) => mockMkdir(...args),
+    appendFile: (...args: any[]) => mockAppendFile(...args),
   },
 }));
 
@@ -154,7 +156,7 @@ describe('FileCache', () => {
       mockReadFile.mockResolvedValue(JSON.stringify(old));
 
       const cache = new FileCache<TestData>('test-cache', { ttl: 60000 });
-      expect((await cache.fallback('Test'))!.value).toBe('old');
+      expect((await cache.fallback('Test', 'boom'))!.value).toBe('old');
     });
 
     it('reads the restored previous-build cache when the live one is missing', async () => {
@@ -165,19 +167,19 @@ describe('FileCache', () => {
       });
 
       const cache = new FileCache<TestData>('test-cache', { ttl: 60000 });
-      expect((await cache.fallback('Test'))!.value).toBe('restored');
+      expect((await cache.fallback('Test', 'boom'))!.value).toBe('restored');
     });
 
     it('returns null when there is nothing to fall back to', async () => {
       mockReadFile.mockRejectedValue(new Error('ENOENT'));
       const cache = new FileCache<TestData>('test-cache', { ttl: 60000 });
-      expect(await cache.fallback('Test')).toBeNull();
+      expect(await cache.fallback('Test', 'boom')).toBeNull();
     });
 
     it('does not write the cache file', async () => {
       mockReadFile.mockResolvedValue(JSON.stringify({ timestamp: 0, value: 'old' }));
       const cache = new FileCache<TestData>('test-cache', { ttl: 60000 });
-      await cache.fallback('Test');
+      await cache.fallback('Test', 'boom');
       expect(mockWriteFile).not.toHaveBeenCalled();
     });
   });

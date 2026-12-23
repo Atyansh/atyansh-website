@@ -11,6 +11,7 @@ const {
   selectAPIs,
   monitorName,
   checkAPIHealth,
+  readOutcomes,
   buildDiscordPayload,
   buildPlainTextMessage,
   readBuildFailures,
@@ -44,9 +45,9 @@ describe('checkFn on fixture data', () => {
     ['Steam', { games: [{}] }, { games: [] }],
     ['PlayStation Network', { games: [{}] }, {}],
     ['IGDB (Game Covers)', { 'steam:x': { url: 'u', timestamp: 1 } }, { 'steam:x': { url: '', timestamp: 1 } }],
-    ['Letterboxd', { movies: [{}] }, { movies: [] }],
-    ['Goodreads', { books: [{}] }, { books: [] }],
-    ['Goodreads (login expiry)', { renewed: false, expiresAt: new Date(Date.now() + 200 * DAY).toISOString() }, { renewed: true, expiresAt: new Date(Date.now() + 10 * DAY).toISOString() }],
+    ['TMDB (Movies)', { movies: [{ posterImage: 'p' }, { posterImage: '' }] }, { movies: [{ posterImage: '' }] }],
+    ['Hardcover', { books: [{}] }, { books: [] }],
+    ['Hardcover (token expiry)', { books: [{}], tokenExpiresAt: new Date(Date.now() + 200 * DAY).toISOString() }, { books: [{}], tokenExpiresAt: new Date(Date.now() + 10 * DAY).toISOString() }],
     ['Nintendo Switch', { games: [{}] }, { games: [] }],
     ['Nintendo (login expiry)', { games: [{}], sessionExpiresAt: new Date(Date.now() + 700 * DAY).toISOString() }, { games: [{}], sessionExpiresAt: new Date(Date.now() + 10 * DAY).toISOString() }],
     ['Kaya (Climbing)', { pyramid: [{}], ascentsWithVideos: [{}] }, { pyramid: [{}], ascentsWithVideos: [] }],
@@ -73,23 +74,18 @@ describe('Nintendo (login expiry)', () => {
   });
 });
 
-describe('Goodreads (login expiry)', () => {
-  const check = () => api('Goodreads (login expiry)');
-  const inDays = (n: number) => new Date(Date.now() + n * DAY).toISOString();
-
-  it('does not alert just because the silent renewal was refused', () => {
-    expect(check().checkFn({ renewed: false, error: 'silent sign-in was refused (HTTP 200)', expiresAt: inDays(300) })).toBe(true);
-  });
-
-  it('does not alert when the expiry is unknown (the Goodreads check covers a dead cookie)', () => {
-    expect(check().checkFn({ renewed: false, error: 'x' })).toBe(true);
-  });
+describe('Hardcover (token expiry)', () => {
+  const check = () => api('Hardcover (token expiry)');
 
   it('alerts within 30 days of expiry, with the date and days left', () => {
-    const data = { renewed: false, expiresAt: inDays(12.5) };
+    const data = { tokenExpiresAt: new Date(Date.now() + 12.5 * DAY).toISOString() };
     expect(check().checkFn(data)).toBe(false);
     expect(check().failReason(data)).toMatch(/expires on \d{4}-\d{2}-\d{2} \(12 days left\)/);
-    expect(check().checkFn({ expiresAt: inDays(31) })).toBe(true);
+  });
+
+  it('does not alert when the expiry is unknown, and only runs on a fresh cache', () => {
+    expect(check().checkFn({ books: [{}] })).toBe(true);
+    expect(check().onlyWhenFresh).toBe(true);
   });
 });
 
@@ -132,6 +128,40 @@ describe('checkAPIHealth', () => {
   });
 });
 
+describe('recorded outcomes', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'outcomes-'));
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+    vi.restoreAllMocks();
+  });
+
+  const record = (...lines: object[]) => {
+    const file = path.join(dir, 'outcomes.jsonl');
+    writeFileSync(file, lines.map(l => JSON.stringify({ run: 'b', at: Date.now(), cacheFile: 'hardcover-data.json', ...l })).join('\n'));
+    return readOutcomes(file);
+  };
+
+  it('reports why the fetch was rejected and what the page shows, even beside a fresh cache file', async () => {
+    writeFileSync(path.join(dir, 'hardcover-data.json'), JSON.stringify({ timestamp: Date.now(), books: [{}] }));
+    const outcomes = record({ served: 'last-good', reason: 'fresh result is empty', dataFrom: Date.UTC(2026, 11, 14) });
+    const results = await checkAPIHealth(dir, [api('Hardcover')], outcomes);
+    expect(results.failed[0].reason).toBe('fresh result is empty. The page shows the last good data, from 2026-12-14.');
+  });
+
+  it('ignores an earlier run, and keeps a failure that a later page got past', () => {
+    expect(record({ run: 'a', served: 'nothing', reason: 'old' }, { served: 'fresh' }).get('hardcover-data.json').served).toBe('fresh');
+    expect(record({ served: 'nothing', reason: 'x' }, { served: 'fresh' }).get('hardcover-data.json').served).toBe('nothing');
+  });
+
+  it('is empty when nothing was recorded', () => {
+    expect(readOutcomes(path.join(dir, 'missing')).size).toBe(0);
+  });
+});
+
 /** Every API failing, with long reasons — the worst case for Discord's limits */
 function allFailing() {
   return {
@@ -167,7 +197,7 @@ describe('buildDiscordPayload', () => {
     const results = {
       healthy: [{ name: 'Steam' }],
       failed: [
-        { name: 'Letterboxd', reason: 'r1', renewal: 'f1', requiresApiKey: false },
+        { name: 'Kaya (Climbing)', reason: 'r1', renewal: 'f1', requiresApiKey: false },
         { name: 'TMDB (TV Shows)', reason: 'r2', renewal: 'f2', requiresApiKey: true, selfHealing: false },
       ],
       timestamp: new Date().toISOString(),
@@ -175,7 +205,7 @@ describe('buildDiscordPayload', () => {
     const { embeds: [embed] } = buildDiscordPayload(results);
     expect(embed.fields.map((f: any) => f.name)).toEqual([
       '🚨 Action required: TMDB (TV Shows)',
-      '❌ Scraping failed: Letterboxd',
+      '❌ Fetch failed: Kaya (Climbing)',
       '✅ Healthy APIs',
     ]);
     expect(embed.fields[0].value).toBe('r2\nFix: f2');
@@ -290,14 +320,14 @@ describe('selectAPIs (disabled integrations are skipped, not alerted)', () => {
   });
 
   it('checks only the enabled integration', () => {
-    const { active } = selectAPIs(APIs, { env: { LETTERBOXD_USERNAME: 'someone' }, modules: modules() });
-    expect(names(active)).toEqual(['Letterboxd']);
+    const { active } = selectAPIs(APIs, { env: { KAYA_USERNAME: 'someone' }, modules: modules() });
+    expect(names(active)).toEqual(['Kaya (Climbing)']);
   });
 
   it('skips an integration toggled off even when its keys are set', () => {
-    const env = { LETTERBOXD_USERNAME: 'someone', STEAM_API_KEY: 'k', STEAM_ID: '1' };
+    const env = { KAYA_USERNAME: 'someone', STEAM_API_KEY: 'k', STEAM_ID: '1' };
     const { active, skipped } = selectAPIs(APIs, { env, modules: modules({ ...allOn, steam: false }) });
-    expect(names(active)).toEqual(['Letterboxd']);
+    expect(names(active)).toEqual(['Kaya (Climbing)']);
     expect(skipped.map((s: any) => s.name)).toContain('Steam');
   });
 
@@ -328,11 +358,11 @@ describe('selectAPIs (disabled integrations are skipped, not alerted)', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'health-'));
     vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
-      const { active } = selectAPIs(APIs, { env: { LETTERBOXD_USERNAME: 'someone' }, modules: modules() });
-      writeFileSync(path.join(dir, 'letterboxd-data.json'), JSON.stringify({ movies: [{}], timestamp: Date.now() }));
+      const { active } = selectAPIs(APIs, { env: { KAYA_USERNAME: 'someone' }, modules: modules() });
+      writeFileSync(path.join(dir, 'kaya-data.json'), JSON.stringify({ pyramid: [{}], ascentsWithVideos: [{}], timestamp: Date.now() }));
       const results = await checkAPIHealth(dir, active);
       expect(results.failed).toEqual([]);
-      expect(names(results.healthy)).toEqual(['Letterboxd']);
+      expect(names(results.healthy)).toEqual(['Kaya (Climbing)']);
     } finally {
       rmSync(dir, { recursive: true, force: true });
       vi.restoreAllMocks();

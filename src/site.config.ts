@@ -5,7 +5,7 @@
  * - This file: site name/URL, author and social links, analytics, time zone,
  *   which integrations are switched on, and per-integration display choices.
  * - Environment (.env locally, the SITE_SECRETS secret in Cloud Build):
- *   credentials AND account ids/usernames (Steam id, Letterboxd username...).
+ *   credentials AND account ids/usernames (Steam id, Kaya username...).
  *   Never put those here — this file is public.
  *
  * An integration is live only when its toggle below is on AND its required
@@ -18,9 +18,9 @@
  */
 
 export type IntegrationId =
-  | 'goodreads'
+  | 'hardcover'
   | 'spotify'
-  | 'letterboxd'
+  | 'tmdbMovies'
   | 'tmdb'
   | 'myanimelist'
   | 'steam'
@@ -122,9 +122,9 @@ export const siteConfig: SiteConfig = {
     featuredPlaylists: ['Songs I actually listen to', 'Focus'],
   },
   integrations: {
-    goodreads: true,
+    hardcover: true,
     spotify: true,
-    letterboxd: true,
+    tmdbMovies: true,
     tmdb: true,
     myanimelist: true,
     steam: true,

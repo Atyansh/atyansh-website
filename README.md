@@ -16,10 +16,10 @@ A modern, privacy-focused personal website built with Astro and Tailwind CSS, fe
 ### Activity Tracking
 - 🎮 **Gaming** - Track games across Steam, PlayStation Network, and Nintendo Switch (play history straight from your Nintendo Account)
 - 🎵 **Music** - Display recently played tracks from Spotify
-- 🎬 **Movies** - Show watched films from Letterboxd
+- 🎬 **Movies** - Show watched movies with ratings, from TMDB
 - 📺 **TV Shows** - Track watched shows via a TMDB list with ratings
 - 📺 **Anime** - Track anime watching from MyAnimeList
-- 📚 **Books** - Display reading list from Goodreads
+- 📚 **Books** - Display reading list from Hardcover
 - 🧗 **Climbing** - Display bouldering stats, grade pyramid, and send videos from Kaya
 
 ### Ambient Audio System
@@ -94,7 +94,7 @@ Everything specific to one person is either **configuration** (a public file, or
 | What | Where | Public? |
 |---|---|---|
 | Site name/URL, author, avatar, social links, email, Twitter handle, GoatCounter endpoint, display time zone, featured Spotify playlists, integration on/off switches | [`src/site.config.ts`](./src/site.config.ts) | Yes, committed |
-| Credentials **and** account ids/usernames (Steam id, Letterboxd username, …) | `.env` locally; the `SITE_SECRETS` secret in Cloud Build (see [`.env.example`](./.env.example)) | No, never commit |
+| Credentials **and** account ids/usernames (Steam id, Kaya username, …) | `.env` locally; the `SITE_SECRETS` secret in Cloud Build (see [`.env.example`](./.env.example)) | No, never commit |
 | Which integration needs which keys, its page and nav entry, its health checks | [`src/integrations.ts`](./src/integrations.ts) (the registry; no need to edit) | Yes |
 
 ### 1. Edit `src/site.config.ts`
@@ -109,10 +109,10 @@ An integration is **enabled** when its toggle in `site.config.ts` is on **and** 
 
 | Integration | Page | Required keys | Optional keys | Where to get them | Setup script |
 |---|---|---|---|---|---|
-| Goodreads | `/books` | `GOODREADS_USER_ID`, `GOODREADS_COOKIE` | | User id from your profile URL; Cookie header of a signed-in goodreads.com request | (renewed by `refresh-tokens.cjs`) |
+| Hardcover | `/books` | `HARDCOVER_API_TOKEN` | `HARDCOVER_TOKEN_EXPIRES_AT` | Token from [hardcover.app/account/api](https://hardcover.app/account/api) (scopes `read:library`, `read:catalog`, `read:me`) and its expiry date | |
 | Spotify | `/music` | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REFRESH_TOKEN` | | App at developer.spotify.com/dashboard | `node scripts/get-spotify-token.cjs` |
-| Letterboxd | `/movies` | `LETTERBOXD_USERNAME` | | Your username (public scraping) | |
-| TMDB | `/tv` | `TMDB_ACCESS_TOKEN`, `TMDB_ACCOUNT_OBJECT_ID`, `TMDB_TV_LIST_ID` | `TMDB_READ_TOKEN` | Read token at themoviedb.org/settings/api | `node scripts/setup-tmdb.cjs` |
+| TMDB (movies) | `/movies` | `TMDB_ACCESS_TOKEN`, `TMDB_ACCOUNT_OBJECT_ID`, `TMDB_MOVIE_LIST_ID` | `TMDB_READ_TOKEN` | Read token at themoviedb.org/settings/api | `node scripts/setup-tmdb.cjs` |
+| TMDB (TV) | `/tv` | `TMDB_ACCESS_TOKEN`, `TMDB_ACCOUNT_OBJECT_ID`, `TMDB_TV_LIST_ID` | `TMDB_READ_TOKEN` | Same as above | `node scripts/setup-tmdb.cjs` |
 | MyAnimeList | `/anime` | `MAL_CLIENT_ID`, `MAL_ACCESS_TOKEN` | `MAL_CLIENT_SECRET`, `MAL_REFRESH_TOKEN` (auto-refresh) | App at myanimelist.net/apiconfig | `node scripts/get-mal-token.cjs` |
 | Steam | `/games` | `STEAM_API_KEY`, `STEAM_ID` | | steamcommunity.com/dev/apikey; your 64-bit id | |
 | PlayStation | `/games` | `PSN_NPSSO` or `PSN_REFRESH_TOKEN` | `PSN_REFRESH_TOKEN_EXPIRES_AT` | NPSSO from ca.account.sony.com/api/v1/ssocookie | (refresh token minted by `refresh-tokens.cjs`) |
@@ -279,22 +279,7 @@ Spotify requires OAuth2. Use the included helper script.
    SPOTIFY_REFRESH_TOKEN=generated_refresh_token
    ```
 
-### 6. Letterboxd (Movie Tracking)
-
-**What you need:**
-- Your Letterboxd username
-
-**Steps:**
-1. Create an account at https://letterboxd.com
-2. Your profile must be public
-3. Add to `.env`:
-   ```bash
-   LETTERBOXD_USERNAME=your_username
-   ```
-
-**Note:** Uses web scraping. Rate limiting applies.
-
-### 7. MyAnimeList (Anime Tracking)
+### 6. MyAnimeList (Anime Tracking)
 
 MyAnimeList uses OAuth2. Use the included helper script.
 
@@ -340,42 +325,38 @@ MyAnimeList uses OAuth2. Use the included helper script.
 
 **Note:** Access tokens expire after ~31 days. Use the refresh token to get new ones (the site handles this automatically).
 
-### 8. Goodreads (Book Tracking)
+### 7. Hardcover (Book Tracking)
 
 **What you need:**
-- Your Goodreads user ID
-- A signed-in Goodreads session cookie
+- A [Hardcover](https://hardcover.app) account
+- An API token
 
 **Steps:**
-1. Log in to https://www.goodreads.com
-2. Go to your profile
-3. Copy the number from the URL: `goodreads.com/user/show/12345678-your-name`
-4. Open DevTools → Network, reload, click the first `goodreads.com` request, and copy the whole `Cookie` request header
-5. Add to `.env`:
+1. Go to https://hardcover.app/account/api and create a token with the scopes `read:library`, `read:catalog` and `read:me`
+2. Note the expiry date you choose for it
+3. Add to `.env`:
    ```bash
-   GOODREADS_USER_ID=12345678
-   GOODREADS_COOKIE='...whole cookie header...'
+   HARDCOVER_API_TOKEN=your_token
+   HARDCOVER_TOKEN_EXPIRES_AT=2027-12-31   # the token's expiry date
    ```
-6. Push both to `SITE_SECRETS` (the cookie must be single-quoted in `.env`; the sync script handles the spaces in it):
+4. Push both to `SITE_SECRETS`:
    ```bash
-   node scripts/push-secrets.cjs GOODREADS_USER_ID GOODREADS_COOKIE
+   node scripts/push-secrets.cjs HARDCOVER_API_TOKEN HARDCOVER_TOKEN_EXPIRES_AT
    ```
 
-**Note:** Goodreads removed shelf RSS feeds in October 2026 and shelf pages now require sign-in, so the build scrapes your signed-in shelf pages (`/review/list/<id>`).
+**What's shown:** books marked Read, Currently Reading and Want to Read. Paused, did-not-finish and ignored books are left out, and so is anything you've set to private on Hardcover.
 
-The session rests on Amazon's login cookies, which expire a year after they're issued and which Goodreads never renews. Before every build `scripts/refresh-tokens.cjs` tries a silent re-sign-in (Amazon's sign-in without `max_auth_age=0` can re-issue the cookies for a still-valid session, no password needed), checks the renewed cookie loads a shelf, and saves it to `SITE_SECRETS`.
+**When the token expires**, repeat the steps above. The "Hardcover (token expiry)" health check alerts in the last 30 days before `HARDCOVER_TOKEN_EXPIRES_AT`. If the token stops working sooner (Hardcover's API is in beta and may reset tokens), the "Hardcover" check alerts and the site keeps serving the last good books.
 
-**In practice Amazon only allowed the silent re-sign-in for about an hour after a password sign-in** (tested October 2026); after that it asks for the password, so renewal fails and the existing cookie is kept. Expect to paste a fresh cookie about once a year, when the one-year login expires.
+**Why not Goodreads?** Goodreads closed its API to new users, removed its shelf RSS feeds in October 2026, and since December 2026 has answered Google Cloud with a bot check instead of the shelves.
 
-You also need a new cookie if the login is killed (changing your Goodreads/Amazon password, or "sign out of all devices"). The "Goodreads" health check alerts when the shelves stop loading, and the site keeps serving the last good books until you paste a new cookie. The "Goodreads (login expiry)" check reads the login's expiry from the cookie (Amazon's `session-id-time`) and alerts only in the last 30 days before it, so a refused silent renewal on its own never sends a DM.
+### 8. TMDB (Movie and TV Show Tracking)
 
-### 9. TMDB (TV Show Tracking)
-
-TV shows are tracked directly on TMDB: a public "TV Shows I've Watched" list holds the shows, and TMDB account ratings hold the ratings. The v4 user access token is long-lived, so no refresh flow is needed.
+Movies and TV shows are tracked on TMDB: public "Movies I've Watched" and "TV Shows I've Watched" lists hold what you've seen, and TMDB account ratings hold the ratings. TMDB keeps movies and shows apart, so each has its own page. The v4 user access token is long-lived, so no refresh flow is needed.
 
 **What you need:**
 - TMDB API Read Access Token (v4)
-- TMDB user access token, account object id, and list id (generated by script)
+- TMDB user access token, account object id, and list ids (generated by script)
 
 **Steps:**
 1. Create an account at https://www.themoviedb.org
@@ -392,12 +373,17 @@ TV shows are tracked directly on TMDB: a public "TV Shows I've Watched" list hol
    ```bash
    TMDB_ACCESS_TOKEN=generated_user_access_token
    TMDB_ACCOUNT_OBJECT_ID=generated_account_object_id
-   TMDB_TV_LIST_ID=generated_list_id
+   TMDB_MOVIE_LIST_ID=generated_movie_list_id
+   TMDB_TV_LIST_ID=generated_tv_list_id
    ```
+
+**Tracking movies:** rate a movie on themoviedb.org or in the TMDB app; that's all it takes. Add ones you don't want to rate to the "Movies I've Watched" list. Ratings show as stars out of 5 (9/10 is 4.5).
+
+TMDB has no watch dates, so the page uses the day you rated a movie. To set another date, put it in the note on the movie's list entry, like `Watched 2026-10-16`. A note without a date shows no watch date.
 
 **Tracking shows:** add shows to the list and rate them on themoviedb.org or the TMDB mobile app; the site picks them up on the next build.
 
-### 10. Kaya (Climbing Stats)
+### 9. Kaya (Climbing Stats)
 
 **What you need:**
 - Your Kaya username
@@ -414,7 +400,7 @@ TV shows are tracked directly on TMDB: a public "TV Shows I've Watched" list hol
 
 **Note:** Uses Kaya's GraphQL API. The public queries are capped at 200 results, so ascents come from the logged-in `ascentsForUser` query; without a working refresh token the build falls back to the public queries (fetched per grade) and the health check alerts.
 
-### 11. Discord Notifications (API Health Monitoring)
+### 10. Discord Notifications (API Health Monitoring)
 
 Get notified via Discord DM when API keys expire during automated builds.
 
@@ -499,7 +485,7 @@ npm test          # Run all tests once
 npm run test:watch  # Run tests in watch mode
 ```
 
-Tests use [Vitest](https://vitest.dev/) and cover caching and last-known-good fallback, retry logic, Letterboxd RSS and Goodreads shelf parsing, the `SITE_SECRETS` write rules, and utility functions.
+Tests use [Vitest](https://vitest.dev/) and cover caching and last-known-good fallback, retry logic, TMDB movie and Hardcover library parsing, the `SITE_SECRETS` write rules, and utility functions.
 
 ## Project Structure
 
@@ -516,7 +502,7 @@ Tests use [Vitest](https://vitest.dev/) and cover caching and last-known-good fa
 ├── scripts/                     # Helper scripts
 │   ├── get-spotify-token.cjs   # Spotify OAuth helper
 │   ├── get-mal-token.cjs       # MyAnimeList OAuth helper
-│   ├── setup-tmdb.cjs          # TMDB TV setup (auth + list)
+│   ├── setup-tmdb.cjs          # TMDB setup (auth + movie and TV lists)
 │   ├── check-api-health.cjs    # API health monitoring
 │   ├── refresh-tokens.cjs      # Pre-build token/session refresh, saved to SITE_SECRETS
 │   ├── oauth-helpers.cjs       # Shared helpers for the OAuth scripts
@@ -575,9 +561,8 @@ Tests use [Vitest](https://vitest.dev/) and cover caching and last-known-good fa
 │   │   ├── steam.ts           # Steam API integration
 │   │   ├── nintendo.ts        # Nintendo Switch play history (Nintendo Account)
 │   │   ├── spotify.ts         # Spotify API integration
-│   │   ├── tmdb.ts            # TMDB TV integration
+│   │   ├── tmdb.ts            # TMDB integration (movies and TV)
 │   │   ├── kaya.ts            # Kaya climbing API
-│   │   ├── letterboxd.ts      # Letterboxd scraper
 │   │   ├── __tests__/         # Unit tests (Vitest)
 │   │   └── ...
 ├── .env                        # Your secrets (not committed)
@@ -657,7 +642,7 @@ Don't `firebase deploy` from a laptop: it ships your local `dist/` (untracked
 files included) and skips the tests and health checks.
 
 **Automated Daily Builds:**
-- Cloud Build runs on every push to `master` and daily at 2 AM PT using a [custom Docker image](#cloud-build-docker-image) with Chrome dependencies pre-installed
+- Cloud Build runs on every push to `master` and daily at 2 AM PT using a [custom Docker image](#cloud-build-docker-image)
 - Fetches latest code and API data, runs the unit tests + type-check in parallel with the build
 - Deploys to Firebase Hosting (`firebase deploy --only hosting`) only if the build and tests passed
 
@@ -665,9 +650,9 @@ See [DEPLOYMENT_GUIDE.md](./DEPLOYMENT_GUIDE.md) for full setup instructions.
 
 #### Cloud Build Docker Image
 
-Cloud Build uses a custom Docker image (`gcr.io/$PROJECT_ID/node-puppeteer`, in the build's own project, from `Dockerfile.cloudbuild`: Node pinned to an exact v22 release plus Chrome's shared libraries). `cloudbuild-image.yaml` tags it `:22` (moving) and `:22-YYYY-MM-DD` (immutable); `cloudbuild.yaml` pins the dated tag.
+Cloud Build uses a custom Docker image (`gcr.io/$PROJECT_ID/node-puppeteer`, in the build's own project, from `Dockerfile.cloudbuild`: Node pinned to an exact v22 release plus Chrome's shared libraries, which nothing uses since the last scraper was removed in December 2026; drop them at the next rebuild). `cloudbuild-image.yaml` tags it `:22` (moving) and `:22-YYYY-MM-DD` (immutable); `cloudbuild.yaml` pins the dated tag.
 
-To roll the image forward (Node security releases, Puppeteer/Chrome dependency changes): bump the Node version in `Dockerfile.cloudbuild` and `_DATE` in `cloudbuild-image.yaml`, then
+To roll the image forward (Node security releases): bump the Node version in `Dockerfile.cloudbuild` and `_DATE` in `cloudbuild-image.yaml`, then
 ```bash
 gcloud builds submit --config=cloudbuild-image.yaml .
 ```
@@ -761,15 +746,13 @@ If you accidentally commit secrets:
 - The message includes exact commands to fix each issue
 - See [API_HEALTH_MONITORING.md](./API_HEALTH_MONITORING.md) for setup
 
-### Web Scraping Issues
+### Unofficial API Issues
 
-**Letterboxd, Goodreads, Kaya rely on scraping/public APIs:**
-- If these fail, the site structure may have changed
-- Letterboxd pages 2+ are Cloudflare-blocked from Cloud Build IPs (they load fine from a home connection, so local builds won't reproduce it); builds merge page 1 + RSS onto the previous list instead
+**Kaya relies on an undocumented public API:**
+- If it fails, the API may have changed
 - Kaya's public queries are capped at 200 results; the full list needs a working `KAYA_REFRESH_TOKEN`
-- Goodreads needs a signed-in `GOODREADS_COOKIE`; a 302 to `/user/sign_in` means it has expired
 - Check the respective utility file in `src/utils/`
-- Update selectors or scraping logic
+- Update the queries
 
 ### Build Errors
 
@@ -796,7 +779,7 @@ npm run dev
 ## Performance Tips
 
 1. **Caching**: All API integrations use a generic `FileCache<T>` with 24-hour TTL, reducing redundant API calls across builds
-2. **Build time**: Cloud Build uses a custom Docker image with Chrome dependencies pre-installed, and Letterboxd scraping reuses a single Puppeteer browser instance across pages
+2. **Build time**: Cloud Build uses a prebuilt Docker image, and no source needs a browser: everything comes from APIs
 3. **Image optimization**: Pet photos and other images are automatically optimized by Astro
 4. **Lazy loading**: Activity sections use client-side rendering for faster initial loads
 5. **Error resilience**: React components are wrapped with ErrorBoundary to isolate failures

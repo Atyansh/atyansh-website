@@ -15,7 +15,7 @@
  *
  * Only keys whose value differs from SITE_SECRETS are written, in a single
  * new version. Values are read with dotenv, so quoted values with spaces
- * (like GOODREADS_COOKIE) work.
+ * work.
  */
 
 const fs = require('fs');

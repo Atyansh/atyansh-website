@@ -35,14 +35,12 @@ function daysLeft(expiresAt) {
   return Number.isFinite(expires) ? (expires - Date.now()) / (24 * 60 * 60 * 1000) : null;
 }
 
-/** Days until the Goodreads login expires, from goodreads-session.json, or null if unknown */
-function goodreadsDaysLeft(data) {
-  return daysLeft(data && data.expiresAt);
-}
 // cloudbuild.yaml's build and test steps don't stop the build when they fail:
 // they leave <step-id> here (holding the end of their log) so this script can
 // DM about it, and the deploy step refuses to deploy.
 const BUILD_FAILURES_DIR = path.join(process.cwd(), '.ci-failures');
+// Written by FileCache (src/utils/cache.ts) as it decides what each page shows
+const OUTCOMES_FILE = path.join(process.cwd(), '.fetch-outcomes.jsonl');
 const MAX_CACHE_AGE_HOURS = 1; // Only trust cache files created in the last hour (this build)
 
 // Discord rejects (HTTP 400) a message over any of these
@@ -123,30 +121,22 @@ const APIs = [
     selfHealing: true, // Uses client credentials to auto-refresh and persist to Secret Manager
   },
   {
-    name: 'Letterboxd',
-    cacheFile: 'letterboxd-data.json',
-    checkFn: (data) => data.movies && data.movies.length > 0,
-    renewal: 'Check LETTERBOXD_USERNAME in SITE_SECRETS (web scraping)',
-    requiresApiKey: false,
-  },
-  {
-    name: 'Goodreads',
-    cacheFile: 'goodreads-data.json',
+    name: 'Hardcover',
+    cacheFile: 'hardcover-data.json',
     checkFn: (data) => data.books && data.books.length > 0,
-    renewal: 'The Goodreads login has expired or was signed out (password change, sign out of all devices). Sign in at goodreads.com, copy the whole Cookie request header from DevTools (Network tab), set GOODREADS_COOKIE in .env (single-quoted), then node scripts/push-secrets.cjs GOODREADS_COOKIE',
+    renewal: 'If the token expired or was revoked: make a new one at hardcover.app/account/api (scopes read:library, read:catalog, read:me), set HARDCOVER_API_TOKEN and HARDCOVER_TOKEN_EXPIRES_AT (YYYY-MM-DD) in .env, then node scripts/push-secrets.cjs HARDCOVER_API_TOKEN HARDCOVER_TOKEN_EXPIRES_AT. Otherwise see the [Hardcover] lines in the build log (the API is in beta and can change)',
     requiresApiKey: true,
     selfHealing: false,
   },
   {
-    // Alerts only as the login nears its one-year expiry. A refused silent
-    // re-sign-in is the normal state (Amazon only allows it for about an
-    // hour after a password login), so that alone isn't an alert; and if the
-    // login dies early, the "Goodreads" check above alerts when shelves fail.
-    name: 'Goodreads (login expiry)',
-    cacheFile: 'goodreads-session.json',
-    checkFn: (data) => goodreadsDaysLeft(data) === null || goodreadsDaysLeft(data) > LOGIN_EXPIRY_WARN_DAYS,
-    failReason: (data) => `The Goodreads login expires on ${data.expiresAt.slice(0, 10)} (${Math.max(0, Math.floor(goodreadsDaysLeft(data)))} days left); the books page stops updating after that`,
-    renewal: 'Sign in at goodreads.com, copy the whole Cookie request header from DevTools (Network tab), set GOODREADS_COOKIE in .env (single-quoted), then node scripts/push-secrets.cjs GOODREADS_COOKIE',
+    // Warns ahead of the expiry date in HARDCOVER_TOKEN_EXPIRES_AT; a failed
+    // fetch is reported by the entry above
+    name: 'Hardcover (token expiry)',
+    cacheFile: 'hardcover-data.json',
+    onlyWhenFresh: true,
+    checkFn: (data) => daysLeft(data.tokenExpiresAt) === null || daysLeft(data.tokenExpiresAt) > LOGIN_EXPIRY_WARN_DAYS,
+    failReason: (data) => `The Hardcover token expires on ${data.tokenExpiresAt.slice(0, 10)} (${Math.max(0, Math.floor(daysLeft(data.tokenExpiresAt)))} days left); the books page stops updating after that`,
+    renewal: 'Make a new token at hardcover.app/account/api (scopes read:library, read:catalog, read:me), set HARDCOVER_API_TOKEN and HARDCOVER_TOKEN_EXPIRES_AT (YYYY-MM-DD) in .env, then node scripts/push-secrets.cjs HARDCOVER_API_TOKEN HARDCOVER_TOKEN_EXPIRES_AT',
     requiresApiKey: true,
     selfHealing: false,
   },
@@ -190,6 +180,18 @@ const APIs = [
     checkFn: (data) => !data.authError,
     failReason: (data) => `Logged-in fetch failed, fell back to public queries: ${data.authError}`,
     renewal: 'In Firefox on a Mac, sign in at kaya-app.kayaclimb.com, run copy(localStorage.getItem("refresh_token")) in the console, set KAYA_REFRESH_TOKEN in .env, then node scripts/push-secrets.cjs KAYA_REFRESH_TOKEN',
+    requiresApiKey: true,
+    selfHealing: false,
+  },
+  {
+    name: 'TMDB (Movies)',
+    cacheFile: 'tmdb-movie-data.json',
+    checkFn: (data) => {
+      if (!data.movies || data.movies.length === 0) return false;
+      // At least 50% should have posters if TMDB is healthy
+      return data.movies.filter(m => m.posterImage).length >= data.movies.length * 0.5;
+    },
+    renewal: 'Token is long-lived; if revoked, re-run node scripts/setup-tmdb.cjs and sync TMDB_ACCESS_TOKEN',
     requiresApiKey: true,
     selfHealing: false,
   },
@@ -238,9 +240,44 @@ function selectAPIs(apis, { env = process.env, envKnown = true, modules = loadSi
 }
 
 /**
+ * What this build served per cache file, from FileCache's own record. Only the
+ * newest run counts. If a source was served more than once, a degraded outcome
+ * wins: some page shows it.
+ */
+function readOutcomes(file = OUTCOMES_FILE) {
+  let lines;
+  try {
+    lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  } catch {
+    return new Map();
+  }
+  const outcomes = lines.flatMap((line) => {
+    try { return [JSON.parse(line)]; } catch { return []; }
+  });
+  const last = outcomes[outcomes.length - 1];
+  const byFile = new Map();
+  if (!last || Date.now() - last.at > MAX_CACHE_AGE_HOURS * 60 * 60 * 1000) return byFile;
+  for (const outcome of outcomes.filter(o => o.run === last.run)) {
+    const earlier = byFile.get(outcome.cacheFile);
+    if (!earlier || earlier.served === 'fresh') byFile.set(outcome.cacheFile, outcome);
+  }
+  return byFile;
+}
+
+/** "<why>. The page shows <what>." */
+function describeOutcome({ served, reason, dataFrom }) {
+  const shows = {
+    'last-good': `the last good data${dataFrom ? `, from ${new Date(dataFrom).toISOString().slice(0, 10)}` : ''}`,
+    partial: 'an incomplete result (no earlier data to use)',
+    nothing: 'no data (nothing earlier to use)',
+  }[served];
+  return `${String(reason).replace(/\.$/, '')}. The page shows ${shows}.`;
+}
+
+/**
  * Check health of all APIs
  */
-async function checkAPIHealth(cacheDir = CACHE_DIR, apis = APIs) {
+async function checkAPIHealth(cacheDir = CACHE_DIR, apis = APIs, outcomes = new Map()) {
   const results = {
     healthy: [],
     failed: [],
@@ -254,6 +291,27 @@ async function checkAPIHealth(cacheDir = CACHE_DIR, apis = APIs) {
     const cacheFilePath = path.join(cacheDir, api.cacheFile);
 
     try {
+      // The page's own record of a failed or rejected fetch settles it. Without
+      // one (or when it says fresh) the cache file is checked below.
+      const outcome = outcomes.get(api.cacheFile);
+      if (outcome && outcome.served !== 'fresh') {
+        if (api.onlyWhenFresh) {
+          results.skipped.push({ name: api.name, reason: 'No fresh data (reported by its main entry)' });
+          console.log(`⏭️  ${api.name}: skipped (no fresh data)`);
+          continue;
+        }
+        const reason = describeOutcome(outcome);
+        results.failed.push({
+          name: api.name,
+          reason,
+          renewal: api.renewal,
+          requiresApiKey: api.requiresApiKey,
+          selfHealing: api.selfHealing || false,
+        });
+        console.log(`❌ ${api.name}: ${reason}`);
+        continue;
+      }
+
       // Check if cache file exists
       if (!fs.existsSync(cacheFilePath)) {
         if (api.onlyWhenFresh) {
@@ -263,7 +321,7 @@ async function checkAPIHealth(cacheDir = CACHE_DIR, apis = APIs) {
         }
         const reason = api.requiresApiKey
           ? 'Cache file not found - API credentials may be missing or expired'
-          : 'Cache file not found - web scraping may have failed';
+          : 'Cache file not found - the fetch may have failed';
 
         results.failed.push({
           name: api.name,
@@ -361,7 +419,7 @@ function generateReport(results) {
     // Separate failures by urgency
     const manualInterventionNeeded = results.failed.filter(f => f.requiresApiKey && !f.selfHealing);
     const selfHealingFailed = results.failed.filter(f => f.requiresApiKey && f.selfHealing);
-    const scrapingFailures = results.failed.filter(f => !f.requiresApiKey);
+    const publicFailures = results.failed.filter(f => !f.requiresApiKey);
 
     if (manualInterventionNeeded.length > 0) {
       report += '🚨 ACTION REQUIRED (Manual Intervention):\n';
@@ -385,10 +443,10 @@ function generateReport(results) {
       report += '\n';
     }
 
-    if (scrapingFailures.length > 0) {
-      report += '❌ FAILED APIs (Web Scraping):\n';
+    if (publicFailures.length > 0) {
+      report += '❌ FAILED APIs (public, no key):\n';
       report += '───────────────────────────────────────────────\n';
-      scrapingFailures.forEach((api) => {
+      publicFailures.forEach((api) => {
         report += `\n• ${api.name}\n`;
         report += `  Reason: ${api.reason}\n`;
         report += `  Fix: ${api.renewal}\n`;
@@ -405,7 +463,7 @@ function generateReport(results) {
     report += '✅ HEALTHY APIs:\n';
     report += '───────────────────────────────────────────────\n';
     results.healthy.forEach((api) => {
-      let type = api.requiresApiKey ? 'API' : 'Scraping';
+      let type = api.requiresApiKey ? 'API' : 'Public API';
       if (api.selfHealing) type += ', Auto-refresh';
       report += `\n• ${api.name} (${type})\n`;
       report += `  Last updated: ${new Date(api.lastUpdated).toLocaleString('en-US')}\n`;
@@ -450,11 +508,11 @@ function readBuildFailures(dir = BUILD_FAILURES_DIR) {
 function orderedFailures(results) {
   const manual = results.failed.filter(f => f.requiresApiKey && !f.selfHealing);
   const selfHealing = results.failed.filter(f => f.requiresApiKey && f.selfHealing);
-  const scraping = results.failed.filter(f => !f.requiresApiKey);
+  const publicApis = results.failed.filter(f => !f.requiresApiKey);
   return [
     ...manual.map(api => ({ api, label: '🚨 Action required' })),
     ...selfHealing.map(api => ({ api, label: '⚠️ Self-healing failed' })),
-    ...scraping.map(api => ({ api, label: '❌ Scraping failed' })),
+    ...publicApis.map(api => ({ api, label: '❌ Fetch failed' })),
   ];
 }
 
@@ -636,7 +694,7 @@ async function main() {
 
   const { active, skipped } = selectAPIs(APIs, { env, envKnown });
   for (const { name } of skipped) console.log(`⏭️  ${name}: skipped (integration disabled)`);
-  const results = await checkAPIHealth(CACHE_DIR, active);
+  const results = await checkAPIHealth(CACHE_DIR, active, readOutcomes());
   results.skipped.push(...skipped);
   results.buildFailures = readBuildFailures();
   const report = generateReport(results);
@@ -687,6 +745,7 @@ module.exports = {
   selectAPIs,
   monitorName,
   checkAPIHealth,
+  readOutcomes,
   buildDiscordPayload,
   buildPlainTextMessage,
   readBuildFailures,

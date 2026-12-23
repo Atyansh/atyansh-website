@@ -11,12 +11,14 @@ vi.mock('../../site.config', async (importOriginal) => {
 
 const mockReadFile = vi.fn();
 const mockWriteFile = vi.fn();
+const mockAppendFile = vi.fn();
 
 vi.mock('fs', () => ({
   promises: {
     readFile: (...args: any[]) => mockReadFile(...args),
     writeFile: (...args: any[]) => mockWriteFile(...args),
     mkdir: vi.fn(),
+    appendFile: (...args: any[]) => mockAppendFile(...args),
   },
 }));
 
@@ -29,11 +31,6 @@ vi.mock('../retry', () => ({
   fetchWithRetry: (url: string, init?: RequestInit) => fetch(url, init),
   withRetry: (fn: () => Promise<unknown>) => fn(),
   DEFAULT_FETCH_TIMEOUT_MS: 1000,
-}));
-
-const launchStealthBrowser = vi.fn();
-vi.mock('../browser', () => ({
-  launchStealthBrowser: (...args: unknown[]) => launchStealthBrowser(...args),
 }));
 
 /** Serve `files` from .cache-fallback (the previous build's copy) only */
@@ -109,6 +106,44 @@ describe('TMDB', () => {
     expect(data!.shows.map(s => s.title)).toEqual(['Old Show']);
     expect(data!.shows[0].firstAiredAt).toBeInstanceOf(Date);
     expect(mockWriteFile).not.toHaveBeenCalled();
+  });
+});
+
+describe('TMDB movies', () => {
+  const env = { TMDB_ACCESS_TOKEN: 't', TMDB_ACCOUNT_OBJECT_ID: 'acct', TMDB_MOVIE_LIST_ID: '8' };
+  const last = { 'tmdb-movie-data.json': { timestamp: 1, movies: [{ title: 'Kept', releaseDate: '2010-01-01T08:00:00.000Z', watchedDate: '2011-01-01T08:00:00.000Z' }] } };
+
+  it('caches the list and the rated movies together, across pages', async () => {
+    previousBuild({});
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('/movie/rated')) return json({ results: [{ id: 3, title: 'Rated only', account_rating: { value: 9 } }], total_pages: 1 });
+      const page = url.endsWith('page=2') ? 2 : 1;
+      return json({ results: [{ id: page, title: `Listed ${page}` }], comments: { [`movie:${page}`]: `Watched 2020-01-0${page}` }, total_pages: 2 });
+    }));
+    const { getTmdbMovieData } = await load<typeof import('../tmdb')>('../tmdb', env);
+
+    const data = await getTmdbMovieData();
+
+    expect(data!.movies.map(m => m.title)).toEqual(['Listed 1', 'Listed 2', 'Rated only']);
+    expect(data!.movies.map(m => m.watchedDate)).toEqual([new Date('2020-01-01'), new Date('2020-01-02'), undefined]);
+    expect(mockWriteFile.mock.calls[0][0]).toBe('.cache/tmdb-movie-data.json');
+  });
+
+  it.each([
+    ['the ratings fail', async (url: string) => url.includes('/movie/rated') ? new Response('', { status: 401 }) : json({ results: [{ id: 1, title: 'New' }], total_pages: 1 })],
+    ['everything comes back empty', async () => json({ results: [], total_pages: 1 })],
+  ])('serves the last good movies, uncached, when %s', async (_, respond) => {
+    previousBuild(last);
+    vi.stubGlobal('fetch', vi.fn(respond));
+    const { getTmdbMovieData } = await load<typeof import('../tmdb')>('../tmdb', env);
+
+    const data = await getTmdbMovieData();
+
+    expect(data!.movies.map(m => m.title)).toEqual(['Kept']);
+    expect(data!.movies[0].releaseDate).toBeInstanceOf(Date);
+    expect(data!.movies[0].watchedDate).toBeInstanceOf(Date);
+    expect(mockWriteFile).not.toHaveBeenCalled();
+    expect(JSON.parse(mockAppendFile.mock.calls[0][1])).toMatchObject({ cacheFile: 'tmdb-movie-data.json', served: 'last-good' });
   });
 });
 
@@ -229,97 +264,6 @@ describe('Spotify', () => {
     const written = mockWriteFile.mock.calls[0][1] as string;
     expect(written).not.toContain('available_markets');
     expect(written).not.toContain('external_ids');
-  });
-});
-
-describe('Letterboxd incremental update', () => {
-  const env = { LETTERBOXD_USERNAME: 'someone' };
-
-  /** A browser whose page 1 lists `films` and whose later pages are Cloudflare-blocked */
-  function blockedAfterPageOne(films: object[]) {
-    let goto = '';
-    const page = {
-      goto: vi.fn(async (url: string) => {
-        goto = url;
-        if (url.includes('/page/')) throw new Error('Navigation timeout of 30000 ms exceeded');
-      }),
-      waitForFunction: vi.fn(async () => {}),
-      waitForSelector: vi.fn(async () => {}),
-      evaluate: vi.fn(async () => ({ films, maxPage: 3 })),
-      close: vi.fn(async () => {}),
-      title: vi.fn(async () => 'Just a moment...'),
-      url: vi.fn(() => goto),
-      content: vi.fn(async () => '<html></html>'),
-    };
-    launchStealthBrowser.mockResolvedValue({ newPage: vi.fn(async () => page), close: vi.fn(async () => {}) });
-  }
-
-  const rss = `<rss><channel>
-    <item>
-      <link>https://letterboxd.com/someone/film/new-film/</link>
-      <letterboxd:watchedDate>2026-10-20</letterboxd:watchedDate>
-      <letterboxd:rewatch>No</letterboxd:rewatch>
-      <letterboxd:filmTitle>New Film</letterboxd:filmTitle>
-      <letterboxd:filmYear>2026</letterboxd:filmYear>
-      <letterboxd:memberRating>4.5</letterboxd:memberRating>
-    </item>
-    <item>
-      <link>https://letterboxd.com/someone/film/old-classic/</link>
-      <letterboxd:watchedDate>2026-10-18</letterboxd:watchedDate>
-      <letterboxd:rewatch>Yes</letterboxd:rewatch>
-      <letterboxd:filmTitle>Old Classic</letterboxd:filmTitle>
-      <letterboxd:filmYear>1975</letterboxd:filmYear>
-    </item>
-  </channel></rss>`;
-
-  it('revives cached dates, merges diary details, and sorts like the movies page', async () => {
-    const lastFullScrape = Date.now() - 5 * 86400000;
-    previousBuild({ 'letterboxd-data.json': {
-      timestamp: Date.now() - 86400000,
-      lastFullScrape,
-      movies: [
-        { title: 'Old Classic', year: 1975, releaseDate: '1975-01-01T00:00:00.000Z', posterImage: 'p', link: 'https://letterboxd.com/film/old-classic/', rating: 5 },
-        { title: 'Middle', year: 2001, releaseDate: '2001-01-01T00:00:00.000Z', watchedDate: '2024-03-04T00:00:00.000Z', posterImage: 'p', link: 'https://letterboxd.com/film/middle/', rating: 3 },
-      ],
-    } });
-    blockedAfterPageOne([{ title: 'New Film', year: 2026, link: '/film/new-film/', posterImage: 'https://a.ltrbxd.com/resized/film-poster/1/1-new-film-0-230-0-345-crop.jpg', rating: 4 }]);
-    vi.stubGlobal('fetch', vi.fn(async (url: string) =>
-      url.endsWith('/rss/') ? new Response(rss) : new Response(null, { status: 200 })
-    ));
-    const { getLetterboxdData } = await load<typeof import('../letterboxd')>('../letterboxd', env);
-
-    const data = await getLetterboxdData();
-    const movies = data!.movies;
-
-    expect(movies.map(m => m.title).sort()).toEqual(['Middle', 'New Film', 'Old Classic']);
-    for (const movie of movies) {
-      expect(movie.releaseDate).toBeInstanceOf(Date);
-    }
-    const byTitle = Object.fromEntries(movies.map(m => [m.title, m]));
-    // Grid rating wins over the feed's
-    expect(byTitle['New Film'].rating).toBe(4);
-    expect(byTitle['New Film'].watchedDate).toEqual(new Date(2026, 9, 20));
-    expect(byTitle['Old Classic'].rewatch).toBe(true);
-    expect(byTitle['Old Classic'].rating).toBe(5);
-    expect(byTitle['Middle'].watchedDate).toBeInstanceOf(Date);
-
-    // The movies page's default sort (MoviesFilter: newest release first)
-    const sorted = [...movies].sort((a, b) => b.releaseDate!.valueOf() - a.releaseDate!.valueOf());
-    expect(sorted.map(m => m.title)).toEqual(['New Film', 'Middle', 'Old Classic']);
-
-    expect(data!.lastFullScrape).toBe(lastFullScrape);
-    expect(mockWriteFile).toHaveBeenCalledTimes(1);
-  });
-
-  it('serves the last good list when the username is missing', async () => {
-    previousBuild({ 'letterboxd-data.json': { timestamp: 1, movies: [{ title: 'Kept', posterImage: '', releaseDate: '2001-01-01T00:00:00.000Z' }] } });
-    const { getLetterboxdData } = await load<typeof import('../letterboxd')>('../letterboxd', { LETTERBOXD_USERNAME: '' });
-
-    const data = await getLetterboxdData();
-
-    expect(data!.movies[0].title).toBe('Kept');
-    expect(data!.movies[0].releaseDate).toBeInstanceOf(Date);
-    expect(launchStealthBrowser).not.toHaveBeenCalled();
   });
 });
 

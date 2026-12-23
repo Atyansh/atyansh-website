@@ -5,9 +5,8 @@ interface MovieData {
   title: string;
   year?: number;
   releaseDate?: Date | string;
-  director?: string;
   posterImage: string;
-  /** Letterboxd stars, 0.5–5 */
+  /** Stars, 0.5–5 */
   rating?: number;
   /** Extra facts for the expanded card, formatted in movies.astro */
   details?: Array<{ label: string; value: string }>;
@@ -23,10 +22,8 @@ interface MoviesFilterProps {
 
 const config: MediaFilterGridConfig<Movie> = {
   search: {
-    placeholder: 'Title or director...',
-    match: (m, q) =>
-      m.data.title.toLowerCase().includes(q) ||
-      (m.data.director?.toLowerCase().includes(q) ?? false),
+    placeholder: 'Title...',
+    match: (m, q) => m.data.title.toLowerCase().includes(q),
   },
   filters: [
     {
@@ -92,7 +89,7 @@ const config: MediaFilterGridConfig<Movie> = {
   card: {
     getKey: (m) => `${m.data.title}-${m.data.year}`,
     getTitle: (m) => m.data.title,
-    getSubtitle: (m) => m.data.director || (m.data.year ? `${m.data.year}` : ''),
+    getSubtitle: (m) => m.data.year ? `${m.data.year}` : '',
     getImage: (m) => m.data.posterImage,
     getRating: (m) => m.data.rating,
     getDetails: (m) => m.data.details,

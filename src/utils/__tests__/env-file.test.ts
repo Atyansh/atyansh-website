@@ -22,7 +22,7 @@ describe('envValue', () => {
     ['a single quote and a literal \\n', "it's a\\nb"],
     ['a backtick', 'run `ls` now'],
     ['a leading space', ' padded '],
-    ['a Goodreads-style cookie header', 'ccsid=123-4567; at-main=Atza|IwEBIAbc/def+ghi==; sess-at-main="Ab12+Cd34/Ef56="; ubid-main=133-1234567-7654321; session-token="xYz/AbC+123=="; lc-main=en_US; x-main="a?b&c|d"'],
+    ['a cookie header', 'ccsid=123-4567; at-main=Atza|IwEBIAbc/def+ghi==; sess-at-main="Ab12+Cd34/Ef56="; ubid-main=133-1234567-7654321; session-token="xYz/AbC+123=="; lc-main=en_US; x-main="a?b&c|d"'],
   ])('round-trips a value with %s through dotenv', (_, value) => {
     expect(roundTrip(value)).toBe(value);
   });

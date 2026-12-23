@@ -22,14 +22,13 @@ report without sending a DM (the preview build uses it).
 3. Steam (API key)
 4. PlayStation Network (refresh token, ~10 days; NPSSO only used to bootstrap)
 5. IGDB (access token for game covers)
-6. TMDB (long-lived access token)
+6. TMDB (long-lived access token) — two checks, "TMDB (Movies)" and "TMDB (TV Shows)": each needs a non-empty list with posters on at least half its entries
 7. Kaya login (`KAYA_REFRESH_TOKEN`, from Firefox on a Mac) — alerts when the logged-in ascents query fails and the build fell back to the capped public queries. The alert shows the failure reason with tokens redacted. Skipped when there's no fresh Kaya data at all ("Kaya climbing stats" already alerts then).
-8. Goodreads (`GOODREADS_COOKIE`, a signed-in session) — shelf RSS is gone, so shelves are scraped signed in. A silent re-sign-in is attempted before every build, but Amazon only allowed it for about an hour after a password sign-in (tested October 2026), so expect to paste a fresh cookie about once a year. Two checks: "Goodreads" (a shelf failed or the cookie is dead; the site keeps the last good books) and "Goodreads (login expiry)", which reads the login's expiry from the cookie and alerts only in the last 30 days before it. A refused silent renewal on its own doesn't alert.
+8. Hardcover (`HARDCOVER_API_TOKEN`) — books, read from Hardcover's GraphQL API. Two checks: "Hardcover" (the fetch failed; HTTP 401 in the reason means the token expired or was revoked, and the site keeps the last good books) and "Hardcover (token expiry)", which alerts in the last 30 days before the date in `HARDCOVER_TOKEN_EXPIRES_AT`. Without that date there's no early warning, only the first check.
 9. Nintendo Switch (`NINTENDO_SESSION_TOKEN`, a Nintendo Account session token valid ~2 years) — play history read from Nintendo's app API. Two checks: "Nintendo Switch" (the fetch failed; "Nintendo sign-in was rejected" in the log means the login expired or was revoked, and the site keeps the last good games) and "Nintendo (login expiry)", which reads the token's expiry and alerts only in the last 30 days before it.
 
-**Web scraping / public APIs (no credentials):**
-10. Letterboxd (username-based; pages 2+ merge from the previous list when Cloudflare blocks them). The merge never picks up rating changes or removals on older films; `lastFullScrape` in the cache records when every page last loaded (a build from a home connection refreshes it)
-11. Kaya climbing stats (grade pyramid + send videos)
+**Public APIs (no credentials):**
+10. Kaya climbing stats (grade pyramid + send videos)
 
 ## How It Works
 
@@ -44,7 +43,9 @@ The health check validates that:
 - Cache was created within the last hour (during THIS build). IGDB allows 8 days: covers are reused for 7, so a healthy build may look nothing up
 - Cache contains actual data (not empty)
 
-Sources don't write a fresh cache file when a fetch fails, or when the result is empty or under half the size of the previous copy (`FileCache.setIfPlausible`). The page is served the last good data, and the missing file is what raises the alert.
+One decision drives the page, the cache and the alert. `FileCache` (`src/utils/cache.ts`) accepts or rejects each fetch: a failed fetch (`fallback()`), or a result that's empty or under half the size of the previous copy (`commit()`), isn't cached, and the page gets the last good data. The same call records what was served and why in `.fetch-outcomes.jsonl`, and the health check reports that record. The cache-file checks above still run for fresh data, and for sources that leave no record (IGDB, login expiry).
+
+If a list really did shrink by more than half, the site keeps showing the old one and alerts on every build until the old copy is deleted from `build-cache/` in the bucket.
 
 If any check fails, you get notified which API failed and how to fix it.
 
@@ -146,7 +147,7 @@ You'll receive a Discord DM with an embed containing:
 - **Health Score:** e.g., "6/8 APIs (75%)"
 - **Manual Intervention Required:** APIs that need you to manually update credentials
 - **Self-Healing Failed:** APIs that normally auto-refresh but failed
-- **Web Scraping Failed:** Scraping-based integrations that broke
+- **Fetch failed:** public APIs without a key (Kaya) that broke
 - **Healthy APIs:** List of APIs that are working fine
 
 Each failed API gets its own field (Discord caps fields at 1024 characters, 25 fields and 6000 characters per embed; anything that doesn't fit is summarised as "…and N more"). If Discord still rejects the embed, the alert is resent as a plain-text message.

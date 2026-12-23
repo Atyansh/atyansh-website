@@ -215,15 +215,15 @@ export async function getNintendoStats(): Promise<NintendoStats | null> {
     const stats = parsePlayHistories(raw, previous?.stats?.sessions ?? []);
     log.info(`Fetched ${stats.totalGames} Nintendo Switch games, ${stats.totalHoursPlayed}h played`);
 
-    await nintendoCache.setIfPlausible('Nintendo', {
+    const served = await nintendoCache.commit('Nintendo', {
       games: stats.recentGames,
       stats,
       sessionExpiresAt: sessionTokenExpiry(sessionToken),
       timestamp: Date.now(),
     }, d => d.games.length);
-    return stats;
+    return served?.stats ?? null;
   } catch (error) {
     log.error('Error fetching Nintendo play history:', error);
-    return (await nintendoCache.fallback('Nintendo'))?.stats ?? null;
+    return (await nintendoCache.fallback('Nintendo', (error as Error).message))?.stats ?? null;
   }
 }

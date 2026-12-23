@@ -3,8 +3,7 @@
 /**
  * Pre-build token refresh script
  *
- * Refreshes OAuth tokens (MAL, IGDB, PSN) and the Goodreads session BEFORE
- * the Astro build starts.
+ * Refreshes OAuth tokens (MAL, IGDB, PSN) BEFORE the Astro build starts.
  * This avoids race conditions when multiple pages try to refresh concurrently.
  *
  * In Cloud Build it also loads every credential from the SITE_SECRETS secret
@@ -134,141 +133,6 @@ function updateEnvFile(updates) {
   const content = fs.readFileSync(ENV_FILE, 'utf-8');
   fs.writeFileSync(ENV_FILE, applyEnvUpdates(content, updates));
   console.log(`  ✓ Updated .env file with ${Object.keys(updates).length} token(s)`);
-}
-
-// Amazon's sign-in for Goodreads, minus openid.pape.max_auth_age=0 (which the
-// site's own sign-in link sends to force a password prompt). Without it, a
-// still-valid session is re-signed silently: 302 back to /ap-handler/sign-in
-// with fresh at-main / sess-at-main / session-token cookies, each expiring a
-// year from now. A dead session gets the 200 sign-in form instead.
-const GOODREADS_SIGNIN_URL = 'https://www.goodreads.com/ap/signin?' + new URLSearchParams({
-  'language': 'en_US',
-  'openid.assoc_handle': 'amzn_goodreads_web_na',
-  'openid.claimed_id': 'http://specs.openid.net/auth/2.0/identifier_select',
-  'openid.identity': 'http://specs.openid.net/auth/2.0/identifier_select',
-  'openid.mode': 'checkid_setup',
-  'openid.ns': 'http://specs.openid.net/auth/2.0',
-  'openid.return_to': 'https://www.goodreads.com/ap-handler/sign-in',
-});
-const GOODREADS_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:157.0) Gecko/20100101 Firefox/157.0';
-const GOODREADS_SESSION_FILE = path.join(process.cwd(), '.cache', 'goodreads-session.json');
-
-function parseCookieHeader(header) {
-  const jar = new Map();
-  for (const part of header.split(';')) {
-    const eq = part.indexOf('=');
-    if (eq > 0) jar.set(part.slice(0, eq).trim(), part.slice(eq + 1).trim());
-  }
-  return jar;
-}
-
-/** Apply Set-Cookie headers to a jar; returns the Expires of at-main if set */
-function applySetCookies(jar, setCookies) {
-  let atMainExpires = null;
-  for (const line of setCookies) {
-    const [pair, ...attrs] = line.split(';');
-    const eq = pair.indexOf('=');
-    const name = pair.slice(0, eq).trim();
-    const expires = attrs.map(a => a.trim()).find(a => /^expires=/i.test(a));
-    const expiresAt = expires ? new Date(expires.slice(8)) : null;
-    if (expiresAt && expiresAt.getTime() < Date.now()) {
-      jar.delete(name);
-    } else {
-      jar.set(name, pair.slice(eq + 1).trim());
-      if (name === 'at-main') atMainExpires = expiresAt;
-    }
-  }
-  return atMainExpires;
-}
-
-const serializeJar = (jar) => [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
-
-/**
- * When the Amazon login behind a Goodreads cookie header expires, as an ISO
- * string, or null. Amazon's session-id-time cookie is that expiry in epoch
- * seconds (with a trailing "l"), and a successful re-sign-in moves it.
- */
-function goodreadsCookieExpiry(cookieHeader) {
-  const value = parseCookieHeader(cookieHeader || '').get('session-id-time');
-  const seconds = value ? parseInt(value, 10) : NaN;
-  return Number.isFinite(seconds) && seconds > 0 ? new Date(seconds * 1000).toISOString() : null;
-}
-
-// The cookie this build started with. If a renewal succeeds but saving it
-// fails, this is still the one stored in SITE_SECRETS, so its expiry counts.
-let goodreadsCookieAtStart = null;
-
-/** Status for the "Goodreads (login expiry)" health check */
-function recordGoodreadsSession(fields) {
-  try {
-    fs.mkdirSync(path.dirname(GOODREADS_SESSION_FILE), { recursive: true });
-    fs.writeFileSync(GOODREADS_SESSION_FILE, JSON.stringify({ timestamp: Date.now(), ...fields }, null, 2));
-  } catch (error) {
-    console.log(`  ⚠ Goodreads: could not write session status: ${error.message}`);
-  }
-}
-
-/**
- * Renew the Goodreads session so it never reaches its one-year expiry.
- *
- * Goodreads itself never re-issues the Amazon login cookies, so without this
- * GOODREADS_COOKIE would die a year after it was pasted. Re-signing in
- * silently each build moves the expiry to a year from now. The old cookie
- * keeps working after a renewal, so a failed persist is harmless.
- *
- * Writes .cache/goodreads-session.json either way so the health check can
- * alert on a failed renewal long before the cookie actually stops working.
- */
-async function refreshGoodreads() {
-  const cookie = process.env.GOODREADS_COOKIE;
-  goodreadsCookieAtStart = cookie;
-  const userId = process.env.GOODREADS_USER_ID;
-  if (!cookie || !userId) {
-    console.log('  Goodreads: GOODREADS_COOKIE or GOODREADS_USER_ID not set, skipping');
-    return null;
-  }
-
-  const record = recordGoodreadsSession;
-
-  try {
-    const jar = parseCookieHeader(cookie);
-    const headers = () => ({ 'Cookie': serializeJar(jar), 'User-Agent': GOODREADS_USER_AGENT });
-
-    const signIn = await fetchWithRetry(GOODREADS_SIGNIN_URL, { headers: headers(), redirect: 'manual' });
-    const location = signIn.headers.get('location') || '';
-    if (signIn.status !== 302 || !location.includes('/ap-handler/sign-in')) {
-      throw new Error(`silent sign-in was refused (HTTP ${signIn.status}${location ? ` → ${location.split('?')[0]}` : ''}); the session has expired or was signed out`);
-    }
-
-    const expiresAt = applySetCookies(jar, signIn.headers.getSetCookie());
-    if (!expiresAt) {
-      throw new Error('sign-in succeeded but issued no new at-main cookie');
-    }
-    // Goodreads' own 6-hour session cookie; it's re-minted on every request
-    jar.delete('_session_id2');
-
-    // Only persist cookies proven to work
-    const check = await fetchWithRetry(
-      `https://www.goodreads.com/review/list/${userId}?shelf=read&per_page=1`,
-      { headers: headers(), redirect: 'manual' },
-    );
-    if (check.status !== 200) {
-      throw new Error(`renewed cookies were rejected by the shelf page (HTTP ${check.status})`);
-    }
-
-    persistTokenUpdate('GOODREADS_COOKIE', serializeJar(jar));
-    console.log(`  ✓ Goodreads session renewed (now expires ${expiresAt.toISOString().slice(0, 10)})`);
-    record({ renewed: true, expiresAt: expiresAt.toISOString() });
-    return true;
-  } catch (error) {
-    // Expected most builds: Amazon only allows the silent re-sign-in for
-    // about an hour after a password login. The current cookie keeps
-    // working until its own expiry, which the health check watches.
-    const expiresAt = goodreadsCookieExpiry(cookie);
-    console.log(`  ✗ Goodreads session renewal failed: ${error.message}${expiresAt ? ` (current login expires ${expiresAt.slice(0, 10)})` : ''}`);
-    record({ renewed: false, error: error.message, expiresAt });
-    return null;
-  }
 }
 
 /**
@@ -507,13 +371,6 @@ async function saveSecretUpdates() {
     // exactly what was lost
     console.log(`  ✗ Could not save to ${SECRET_NAME}: ${error.message}`);
     console.log(`    Not saved: ${keys.join(', ')}`);
-    if (keys.includes('GOODREADS_COOKIE')) {
-      recordGoodreadsSession({
-        renewed: false,
-        error: `renewed, but could not save to ${SECRET_NAME}: ${error.message}`,
-        expiresAt: goodreadsCookieExpiry(goodreadsCookieAtStart),
-      });
-    }
   }
 }
 
@@ -561,7 +418,6 @@ async function main() {
     ['MAL', 'myanimelist', refreshMAL],
     ['IGDB', 'igdb', refreshIGDB],
     ['PSN', 'psn', refreshPSN],
-    ['Goodreads', 'goodreads', refreshGoodreads],
   ];
   const results = await Promise.allSettled(refreshers.map(async ([name, id, refresh]) => {
     if (!isToggledOn(id)) {
@@ -619,13 +475,8 @@ if (require.main === module) {
 }
 
 module.exports = {
-  parseCookieHeader,
-  applySetCookies,
-  serializeJar,
   shellQuote,
   envValue,
   applyEnvUpdates,
   readSecretsWithRetry,
-  GOODREADS_SIGNIN_URL,
-  goodreadsCookieExpiry,
 };

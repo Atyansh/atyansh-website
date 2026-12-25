@@ -1343,6 +1343,27 @@ html[data-audio-enabled] .audio-gated {
   right: 1rem;
 }
 
+/* Small tablets, unfolded phones and phones on their side: not enough room for
+   the fixed-width columns above, so image and details share what there is */
+@media (min-width: 640px) and (max-width: 899.98px) {
+  .mv-panel--detail:not(.mv-panel--wide) {
+    grid-template-columns: minmax(0, 45fr) minmax(0, 55fr);
+    gap: 1.5rem;
+    width: 100%;
+  }
+
+  .mv-panel--detail:not(.mv-panel--wide) .mv-frame {
+    width: 100%;
+    height: auto;
+  }
+
+  .mv-panel--detail:not(.mv-panel--wide) .mv-image {
+    height: auto;
+    max-height: calc(100dvh - 7rem);
+    aspect-ratio: var(--mv-aspect, 2 / 3);
+  }
+}
+
 /* Phones: a full-screen sheet, image on top, details below */
 @media (max-width: 639.98px) {
   .mv-root {

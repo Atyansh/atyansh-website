@@ -287,7 +287,7 @@ export default function MediaViewer({
     <div
       ref={rootRef}
       className={`mv-root mv-root--${variant}${wide ? ' mv-root--wide' : ''}`}
-      style={wide ? ({ '--mv-aspect': String(aspect) } as React.CSSProperties) : undefined}
+      style={aspect ? ({ '--mv-aspect': String(aspect) } as React.CSSProperties) : undefined}
       role="dialog"
       aria-modal="true"
       aria-label={dialogLabel}
